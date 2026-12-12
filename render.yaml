@@ -1,0 +1,11 @@
+services:
+  - type: web
+    name: saffron-house
+    runtime: docker
+    plan: free
+    healthCheckPath: /
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: RESTAURANT_PASSWORD
+        generateValue: true

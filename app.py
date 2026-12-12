@@ -1,0 +1,795 @@
+import os
+import secrets
+import socket
+import subprocess
+from functools import lru_cache
+from ipaddress import IPv4Address
+import sqlite3
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+from json import dumps, loads
+from time import monotonic, time
+
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
+from table_codes import qr_svg, wifi_svg
+from werkzeug.security import check_password_hash, generate_password_hash
+
+ROOT = Path(__file__).resolve().parent
+MENU = {
+    1: ("Paneer Makhani", "Mains", "Cottage cheese in a rich tomato-butter gravy", 320, "Milk, cashews", "Medium", "Curry", "paneer", True, "Veg", "Bhaji"),
+    2: ("Dal Makhani", "Mains", "Slow-cooked black lentils finished with cream", 280, "Milk", "Mild", "Curry", "dal", True, "Veg", "Dal"),
+    3: ("Veg Biryani", "Mains", "Saffron basmati, seasonal vegetables and raita", 300, "Milk", "Medium", "Curry", "biryani", False, "Veg", "Rice & Biryani"),
+    4: ("Garlic Naan", "Mains", "Tandoor bread brushed with garlic butter", 70, "Wheat, milk", "Mild", "Tandoor", "naan", False, "Veg", "Chapati & Paratha"),
+    5: ("Mango Lassi", "Drinks", "Chilled mango and yogurt", 120, "Milk", "Mild", "Drinks", "lassi", False, "Veg", "Traditional"),
+    6: ("Gulab Jamun", "Desserts & Ice Cream", "Two warm dumplings in cardamom syrup", 80, "Wheat, milk", "Mild", "Curry", "jamun", False, "Veg", "Sweets"),
+    7: ("Paneer Tikka", "Starters", "Charred paneer with peppers and mint chutney", 260, "Milk", "Medium", "Tandoor", "tikka", False, "Veg"),
+    8: ("Masala Chai", "Drinks", "Black tea simmered with milk and spices", 60, "Milk", "Mild", "Drinks", "chai", False, "Veg", "Tea & Coffee"),
+    9: ("Aloo Samosa", "Starters", "Two crisp pastry pockets filled with spiced potatoes and peas", 120, "Wheat", "Medium", "Snacks", "samosa", False, "Veg"),
+    10: ("Onion Pakora", "Starters", "Sliced onions fried in chickpea batter, served with green chutney", 140, "Chickpeas", "Medium", "Snacks", "pakora", False, "Veg"),
+    11: ("Aloo Tikki", "Starters", "Golden potato patties with tamarind and coriander chutneys", 150, "Check with staff for chutney ingredients", "Medium", "Snacks", "aloo", False, "Veg"),
+    12: ("Dahi Vada", "Starters", "Soft lentil dumplings in yogurt with roasted cumin and chutney", 160, "Milk, lentils", "Mild", "Snacks", "vada", False, "Veg"),
+    13: ("Dhokla", "Starters", "Steamed savoury cakes finished with mustard seeds and curry leaves", 130, "Mustard", "Mild", "Snacks", "dhokla", False, "Veg"),
+    14: ("Palak Paneer", "Mains", "Paneer cubes simmered in a spinach gravy with garlic and cumin", 310, "Milk", "Medium", "Curry", "palak-paneer", True, "Veg", "Bhaji"),
+    15: ("Chana Masala", "Mains", "Chickpeas cooked with tomatoes, ginger and toasted spices", 230, "Chickpeas", "Medium", "Curry", "chana-masala", True, "Veg", "Bhaji"),
+    16: ("Aloo Gobi", "Mains", "Potatoes and cauliflower tossed with turmeric, cumin and coriander", 220, "Ask staff about spice blends", "Medium", "Curry", "aloo-gobi", True, "Veg", "Bhaji"),
+    17: ("Chapati", "Mains", "Soft whole-wheat flatbread cooked on a hot griddle", 35, "Wheat", "Mild", "Tandoor", "chapati", False, "Veg", "Chapati & Paratha"),
+    18: ("Aloo Paratha", "Mains", "Whole-wheat flatbread filled with spiced mashed potatoes", 90, "Wheat, milk", "Medium", "Tandoor", "aloo-paratha", False, "Veg", "Chapati & Paratha"),
+    19: ("Puri", "Mains", "Two puffed, golden whole-wheat breads served warm", 55, "Wheat", "Mild", "Tandoor", "puri", False, "Veg", "Chapati & Paratha"),
+    20: ("Masala Chaas", "Drinks", "Chilled buttermilk seasoned with roasted cumin and coriander", 75, "Milk", "Mild", "Drinks", "chaas", False, "Veg", "Traditional"),
+    21: ("Filter Coffee", "Drinks", "South Indian filter coffee poured with hot, frothy milk", 85, "Milk", "Mild", "Drinks", "filter-coffee", False, "Veg", "Tea & Coffee"),
+    22: ("Thandai", "Drinks", "Chilled milk blended with almonds, fennel and cardamom", 130, "Milk, almonds", "Mild", "Drinks", "thandai", False, "Veg", "Traditional"),
+    23: ("Rasmalai", "Desserts & Ice Cream", "Soft cheese patties in chilled cardamom milk with pistachios", 145, "Milk, pistachios", "Mild", "Curry", "rasmalai", False, "Veg", "Sweets"),
+    24: ("Jalebi", "Desserts & Ice Cream", "Crisp golden spirals dipped in sugar syrup", 95, "Wheat", "Mild", "Curry", "jalebi", False, "Veg", "Sweets"),
+    25: ("Gajar Halwa", "Desserts & Ice Cream", "Grated carrots slow-cooked with milk, ghee and nuts", 135, "Milk, almonds, cashews", "Mild", "Curry", "gajar-halwa", False, "Veg", "Sweets"),
+    26: ("Chicken Tikka", "Starters", "Boneless chicken marinated in yogurt and grilled over charcoal", 290, "Milk", "Medium", "Tandoor", "chicken-tikka", False, "Non-veg"),
+    27: ("Chicken 65", "Starters", "Crisp chicken bites tossed with red chilli, garlic and curry leaves", 280, "Egg, wheat", "Hot", "Snacks", "chicken-65", False, "Non-veg"),
+    28: ("Tandoori Chicken", "Starters", "Bone-in chicken roasted with yogurt, paprika and warming spices", 330, "Milk", "Medium", "Tandoor", "tandoori-chicken", False, "Non-veg"),
+    29: ("Butter Chicken", "Mains", "Grilled chicken in a creamy tomato gravy finished with butter", 370, "Milk, cashews", "Mild", "Curry", "butter-chicken", True, "Non-veg", "Non-veg Curries"),
+    30: ("Mutton Rogan Josh", "Mains", "Slow-cooked mutton with Kashmiri chilli, fennel and ginger", 440, "Milk", "Medium", "Curry", "rogan-josh", True, "Non-veg", "Non-veg Curries"),
+    31: ("Kerala Fish Moilee", "Mains", "Fish simmered in coconut milk with ginger and green chilli", 390, "Fish, coconut", "Mild", "Curry", "fish-moilee", True, "Non-veg", "Non-veg Curries"),
+    32: ("Hyderabadi Chicken Biryani", "Mains", "Fragrant basmati layered with yogurt-marinated chicken and fried onions", 360, "Milk", "Medium", "Curry", "chicken-biryani", True, "Non-veg", "Rice & Biryani"),
+    33: ("Mutton Dum Biryani", "Mains", "Slow-cooked mutton and basmati finished with mint, ghee and whole spices", 460, "Milk", "Medium", "Curry", "mutton-biryani", True, "Non-veg", "Rice & Biryani"),
+    34: ("Masala Fish Fry", "Starters", "Fish steaks rubbed with chilli and turmeric, then pan-fried until crisp", 320, "Fish", "Hot", "Snacks", "fish-fry", False, "Non-veg"),
+    35: ("Garlic Butter Grilled Prawns", "Starters", "Butterflied shell-on prawns grilled with garlic butter and lemon", 420, "Crustaceans (prawns), milk", "Medium", "Tandoor", "grilled-prawns", False, "Non-veg"),
+    36: ("Dal Tadka", "Mains", "Yellow lentils finished with garlic, cumin and dried chilli tempered in ghee", 210, "Milk (ghee), lentils", "Medium", "Curry", "dal-tadka", True, "Veg", "Dal"),
+    37: ("Dal Fry", "Mains", "Soft lentils folded into sautéed onions, tomatoes, ginger and coriander", 195, "Lentils", "Medium", "Curry", "dal-fry", True, "Veg", "Dal"),
+    38: ("Jeera Rice", "Mains", "Fluffy basmati tossed with toasted cumin seeds and ghee", 160, "Milk (ghee)", "Mild", "Curry", "jeera-rice", False, "Veg", "Rice & Biryani"),
+    39: ("Steamed Rice", "Mains", "Plain basmati rice steamed until tender", 120, "Rice", "Mild", "Curry", "steamed-rice", False, "Veg", "Rice & Biryani"),
+    40: ("Kadai Paneer", "Mains", "Paneer and bell peppers tossed in a tomato gravy with crushed coriander", 325, "Milk", "Medium", "Curry", "kadai-paneer", True, "Veg", "Bhaji"),
+    41: ("Mix Veg", "Mains", "Seasonal vegetables simmered with tomatoes, ginger and toasted spices", 235, "Ask staff about the seasonal vegetable mix", "Medium", "Curry", "mix-veg", True, "Veg", "Bhaji"),
+    42: ("Bhindi Masala", "Mains", "Okra sautéed with onions, tomatoes and ground spices", 225, "Ask staff about spice blends", "Medium", "Curry", "bhindi-masala", True, "Veg", "Bhaji"),
+    43: ("Bhatti Paneer Tikka", "Starters", "Cream-marinated paneer with whole spices, roasted in the tandoor · 350 g", 315, "Milk, nuts", "Medium", "Tandoor", "bhatti-paneer", False, "Veg"),
+    44: ("Bharwan Tandoori Aloo", "Starters", "Stuffed potato barrels with a tandoori masala crust · 260 g", 245, "Nuts", "Medium", "Tandoor", "bharwan-aloo", False, "Veg"),
+    45: ("Tandoori Dimsum", "Starters", "Vegetable dumplings finished in the tandoor with a smoky chilli marinade · 210 g", 265, "Wheat, milk, nuts", "Hot", "Tandoor", "tandoori-dimsum", False, "Veg"),
+    46: ("Subz Mewa Seekh", "Starters", "Vegetables and dry fruits shaped onto skewers with garam masala and grilled · 180 g", 285, "Milk, nuts, wheat", "Medium", "Tandoor", "subz-seekh", False, "Veg"),
+    47: ("Khumb Peshawari", "Starters", "Button mushrooms filled with cheese and bell peppers · 200 g", 295, "Milk", "Mild", "Tandoor", "khumb-peshawari", False, "Veg"),
+    48: ("Tandoori Malai Chaap", "Starters", "Soya chaap coated in cream and cheese, then chargrilled · 330 g", 285, "Soy, milk, wheat", "Mild", "Tandoor", "malai-chaap", False, "Veg"),
+    49: ("Dahi Ke Kebab Fry", "Starters", "Crumbed yogurt patties fried until golden · 280 g", 260, "Milk, nuts, wheat", "Mild", "Snacks", "dahi-kebab", False, "Veg"),
+    50: ("Baingan Bharta", "Mains", "Smoky tandoor-roasted eggplant mashed with charred tomatoes, onions, garlic and coriander", 245, "Ask staff about spice blends", "Medium", "Curry", "baingan-bharta", True, "Veg", "Bhaji"),
+    51: ("Malai Kofta", "Mains", "Velvety paneer and potato dumplings simmered in a rich saffron-cashew cream gravy", 330, "Milk, cashews, wheat", "Mild", "Curry", "malai-kofta", True, "Veg", "Bhaji"),
+    52: ("Matar Paneer", "Mains", "Cottage cheese cubes and sweet green peas simmered in spiced tomato-onion gravy", 295, "Milk", "Medium", "Curry", "matar-paneer", True, "Veg", "Bhaji"),
+    53: ("Shahi Paneer", "Mains", "Soft paneer simmered in a royal creamy gravy of cashews, cardamom and saffron", 340, "Milk, cashews", "Mild", "Curry", "shahi-paneer", True, "Veg", "Bhaji"),
+    54: ("Paneer Butter Masala", "Mains", "Charred paneer folded into a silky spiced tomato, butter and fenugreek sauce", 335, "Milk, cashews", "Mild", "Curry", "paneer-butter-masala", True, "Veg", "Bhaji"),
+    55: ("Paneer Bhurji", "Mains", "Crumbled fresh cottage cheese sautéed with onions, tomatoes, green chilli and cumin", 290, "Milk", "Medium", "Curry", "paneer-bhurji", True, "Veg", "Bhaji"),
+    56: ("Dum Aloo Kashmiri", "Mains", "Baby potatoes braised slowly in yogurt, fennel, ginger and Kashmiri red chilli gravy", 260, "Milk", "Medium", "Curry", "dum-aloo", True, "Veg", "Bhaji"),
+    57: ("Aloo Matar", "Mains", "Diced potatoes and tender green peas cooked in a homestyle spiced tomato gravy", 215, "Ask staff about spice blends", "Medium", "Curry", "aloo-matar", True, "Veg", "Bhaji"),
+    58: ("Jeera Aloo", "Mains", "Crisp golden baby potatoes tossed with roasted cumin seeds, turmeric, amchur and coriander", 205, "Ask staff about spice blends", "Medium", "Curry", "jeera-aloo", True, "Veg", "Bhaji"),
+    59: ("Rajma Masala", "Mains", "Red kidney beans slow-cooked in a thick ginger, garlic and heirloom tomato masala", 240, "Legumes", "Medium", "Curry", "rajma-masala", True, "Veg", "Bhaji"),
+    60: ("Methi Malai Matar", "Mains", "Sweet green peas and fragrant fenugreek leaves in a velvety cashew-cream sauce", 285, "Milk, cashews", "Mild", "Curry", "methi-malai-matar", True, "Veg", "Bhaji"),
+    61: ("Veg Kolhapuri", "Mains", "Mixed vegetables cooked in a bold roasted coconut, sesame and Kolhapuri chilli masala", 275, "Sesame, coconut", "Hot", "Curry", "veg-kolhapuri", True, "Veg", "Bhaji"),
+    62: ("Navratan Korma", "Mains", "Nine seasonal vegetables, paneer and dry fruits in a mild saffron-cashew cream curry", 310, "Milk, cashews, almonds", "Mild", "Curry", "navratan-korma", True, "Veg", "Bhaji"),
+    63: ("Mushroom Masala", "Mains", "Button mushrooms cooked with caramelized shallots, tomatoes and roasted whole spices", 280, "Ask staff about spice blends", "Medium", "Curry", "mushroom-masala", True, "Veg", "Bhaji"),
+    64: ("Kaju Curry", "Mains", "Ghee-roasted whole cashews simmered in a rich spiced tomato and cream makhani gravy", 355, "Cashews, milk", "Mild", "Curry", "kaju-curry", True, "Veg", "Bhaji"),
+    65: ("Pav Bhaji", "Mains", "Mumbai-style spiced vegetable mash finished with butter, served with toasted buttered pav", 220, "Wheat, milk", "Medium", "Snacks", "pav-bhaji", False, "Veg", "Bhaji"),
+    66: ("Sarson Ka Saag", "Mains", "Slow-simmered mustard greens tempered with garlic, ginger and cultured white butter", 270, "Milk", "Medium", "Curry", "sarson-saag", True, "Veg", "Bhaji"),
+    67: ("Veg Jalfrezi", "Mains", "Stir-fried bell peppers, carrots, beans and paneer tossed in a tangy spiced tomato glaze", 255, "Milk", "Medium", "Curry", "veg-jalfrezi", True, "Veg", "Bhaji"),
+    68: ("Dal Panchmel", "Mains", "Five heirloom lentils slow-simmered Rajasthani style with roasted cumin, clove and ghee", 230, "Milk (ghee), lentils", "Medium", "Curry", "dal-panchmel", True, "Veg", "Dal"),
+    69: ("Lasooni Dal", "Mains", "Creamy yellow lentils finished with golden caramelized garlic, dried red chilli and ghee tempering", 225, "Milk (ghee), lentils", "Medium", "Curry", "lasooni-dal", True, "Veg", "Dal"),
+    70: ("Dal Palak", "Mains", "Toasted toor and moong lentils simmered with fresh garden spinach, garlic and cumin", 235, "Lentils", "Mild", "Curry", "dal-palak", True, "Veg", "Dal"),
+    71: ("Chana Dal Tadka", "Mains", "Split Bengal gram cooked tender with ginger, green chilli, bay leaf and toasted cumin", 220, "Milk (ghee), lentils", "Medium", "Curry", "chana-dal", True, "Veg", "Dal"),
+    72: ("Moong Dal Fry", "Mains", "Light golden split yellow moong lentils tempered with mustard seeds, hing and curry leaves", 210, "Lentils", "Mild", "Curry", "moong-dal", True, "Veg", "Dal"),
+    73: ("Dal Bukhara", "Mains", "Whole black urad lentils simmered overnight with vine-ripened tomato puree, butter and cream", 310, "Milk, lentils", "Mild", "Curry", "dal-bukhara", True, "Veg", "Dal"),
+    74: ("Urad Dal Tadka", "Mains", "Creamy split black lentils finished with sizzling ginger juliennes, garlic and whole spices", 225, "Milk (ghee), lentils", "Medium", "Curry", "urad-dal", True, "Veg", "Dal"),
+    75: ("Masoor Dal Masala", "Mains", "Red split lentils slow-cooked with caramelized onions, heirloom tomatoes and garam masala", 215, "Lentils", "Medium", "Curry", "masoor-dal", True, "Veg", "Dal"),
+    76: ("Amritsari Dal", "Mains", "Rich Punjabi-style split urad and chana dal folded with ginger, butter and fresh coriander", 255, "Milk, lentils", "Medium", "Curry", "amritsari-dal", True, "Veg", "Dal"),
+    77: ("Methi Dal", "Mains", "Comforting yellow lentils infused with fragrant fenugreek leaves, garlic and chilli tempering", 230, "Milk (ghee), lentils", "Medium", "Curry", "methi-dal", True, "Veg", "Dal"),
+    78: ("Kulfi Falooda", "Desserts & Ice Cream", "Saffron-pistachio malai kulfi layered with rose falooda vermicelli, basil seeds and rabri", 165, "Milk, pistachios, almonds", "Mild", "Drinks", "kulfi-falooda", False, "Veg", "Sweets"),
+    79: ("Matka Kulfi", "Desserts & Ice Cream", "Slow-reduced saffron and cardamom cream frozen in a terracotta pot with crushed pistachios", 135, "Milk, pistachios", "Mild", "Drinks", "matka-kulfi", False, "Veg", "Sweets"),
+    80: ("Shahi Tukda", "Desserts & Ice Cream", "Ghee-crisped brioche soaked in saffron syrup, crowned with thick rabri and slivered almonds", 155, "Wheat, milk, almonds, pistachios", "Mild", "Curry", "shahi-tukda", False, "Veg", "Sweets"),
+    81: ("Kesar Kheer", "Desserts & Ice Cream", "Creamy slow-simmered basmati rice pudding infused with saffron, cardamom, cashews and raisins", 125, "Milk, cashews", "Mild", "Curry", "kheer", False, "Veg", "Sweets"),
+    82: ("Moong Dal Halwa", "Desserts & Ice Cream", "Rich roasted yellow lentil halwa slow-cooked in desi ghee with khoya, cardamom and nuts", 160, "Milk, lentils, almonds, cashews", "Mild", "Curry", "moong-dal-halwa", False, "Veg", "Sweets"),
+    83: ("Kesar Rasgulla", "Desserts & Ice Cream", "Two spongy cottage cheese dumplings poached in delicate saffron and rosewater syrup", 110, "Milk", "Mild", "Curry", "rasgulla", False, "Veg", "Sweets"),
+    84: ("Kaju Katli", "Desserts & Ice Cream", "Silky diamond-cut cashew fudge finished with green cardamom and edible silver leaf", 175, "Cashews", "Mild", "Snacks", "kaju-katli", False, "Veg", "Sweets"),
+    85: ("Rabri Malpua", "Desserts & Ice Cream", "Crisp caramelized saffron pancakes soaked in syrup and served with chilled cardamom rabri", 150, "Wheat, milk, pistachios", "Mild", "Snacks", "malpua", False, "Veg", "Sweets"),
+    86: ("Kalakand", "Desserts & Ice Cream", "Slow-reduced milk cake scented with green cardamom and topped with roasted pistachios", 140, "Milk, pistachios", "Mild", "Snacks", "kalakand", False, "Veg", "Sweets"),
+    87: ("Mishti Doi", "Desserts & Ice Cream", "Bengali caramelized sweet yogurt set in clay cups with toasted pistachio crumble", 120, "Milk, pistachios", "Mild", "Drinks", "mishti-doi", False, "Veg", "Sweets"),
+    88: ("Belgian Dark Chocolate Ice Cream", "Desserts & Ice Cream", "Velvety 70% Belgian dark chocolate churned into a rich gelato scoop with cocoa nibs", 145, "Milk", "Mild", "Drinks", "chocolate-ice-cream", False, "Veg", "Ice Cream"),
+    89: ("Madagascar Vanilla Bean Ice Cream", "Desserts & Ice Cream", "Slow-churned vanilla bean ice cream speckled with real Madagascar vanilla pods", 125, "Milk", "Mild", "Drinks", "vanilla-ice-cream", False, "Veg", "Ice Cream"),
+    90: ("Alphonso Mango Ice Cream", "Desserts & Ice Cream", "Sun-ripened Ratnagiri Alphonso mango puree folded into silky fresh dairy cream", 140, "Milk", "Mild", "Drinks", "mango-ice-cream", False, "Veg", "Ice Cream"),
+    91: ("Roasted Pistachio Ice Cream", "Desserts & Ice Cream", "Artisanal Iranian pistachio ice cream finished with toasted pistachio crumble", 155, "Milk, pistachios", "Mild", "Drinks", "pistachio-ice-cream", False, "Veg", "Ice Cream"),
+    92: ("Kesar Pista Ice Cream", "Desserts & Ice Cream", "Fragrant Kashmiri saffron ice cream studded with roasted pistachios and slivered almonds", 155, "Milk, pistachios, almonds", "Mild", "Drinks", "kesar-pista-ice-cream", False, "Veg", "Ice Cream"),
+    93: ("Fresh Strawberry Ice Cream", "Desserts & Ice Cream", "Mahabaleshwar strawberries folded into sweet cream with berry compote swirl", 135, "Milk", "Mild", "Drinks", "strawberry-ice-cream", False, "Veg", "Ice Cream"),
+    94: ("Butterscotch Crunch Ice Cream", "Desserts & Ice Cream", "Golden caramelized brown-butter ice cream layered with crisp cashew praline brittle", 135, "Milk, cashews", "Mild", "Drinks", "butterscotch-ice-cream", False, "Veg", "Ice Cream"),
+    95: ("Cookies & Cream Ice Cream", "Desserts & Ice Cream", "Sweet vanilla bean cream loaded with crushed dark chocolate wafer cookies", 145, "Milk, wheat", "Mild", "Drinks", "cookies-cream-ice-cream", False, "Veg", "Ice Cream"),
+    96: ("Salted Caramel Ice Cream", "Desserts & Ice Cream", "Burnt-sugar caramel ice cream balanced with sea salt flakes and caramel ribbon", 150, "Milk", "Mild", "Drinks", "caramel-ice-cream", False, "Veg", "Ice Cream"),
+    97: ("Roasted Hazelnut Gelato", "Desserts & Ice Cream", "Piedmont roasted hazelnut praline churned into silky Italian-style gelato", 165, "Milk, hazelnuts", "Mild", "Drinks", "hazelnut-ice-cream", False, "Veg", "Ice Cream"),
+    98: ("Mint Chocolate Chip Ice Cream", "Desserts & Ice Cream", "Cool garden-mint ice cream flecked with crisp dark chocolate shavings", 140, "Milk", "Mild", "Drinks", "mint-choco-ice-cream", False, "Veg", "Ice Cream"),
+    99: ("Sizzling Brownie with Ice Cream", "Desserts & Ice Cream", "Warm fudge walnut brownie on a hot platter with vanilla scoop and molten chocolate", 215, "Wheat, milk, walnuts", "Mild", "Snacks", "sizzling-brownie", False, "Veg", "Brownies"),
+    100: ("Belgian Dark Chocolate Brownie", "Desserts & Ice Cream", "Rich crackly-top Belgian dark chocolate fudge brownie served warm with chocolate drizzle", 155, "Wheat, milk", "Mild", "Snacks", "fudge-brownie", False, "Veg", "Brownies"),
+    101: ("Roasted Walnut Brownie", "Desserts & Ice Cream", "Gooey dark cocoa brownie studded with toasted Kashmiri walnuts", 165, "Wheat, milk, walnuts", "Mild", "Snacks", "walnut-brownie", False, "Veg", "Brownies"),
+    102: ("Nutella Hazelnut Brownie", "Desserts & Ice Cream", "Warm fudge brownie swirled with creamy Nutella and crushed roasted hazelnuts", 185, "Wheat, milk, hazelnuts", "Mild", "Snacks", "nutella-brownie", False, "Veg", "Brownies"),
+    103: ("Salted Caramel Brownie", "Desserts & Ice Cream", "Dense espresso-chocolate brownie ribboned with sea-salt caramel glaze", 175, "Wheat, milk", "Mild", "Snacks", "caramel-brownie", False, "Veg", "Brownies"),
+    104: ("Molten Chocolate Lava Brownie", "Desserts & Ice Cream", "Warm chocolate cake-brownie with a molten dark ganache center and vanilla cream", 195, "Wheat, milk", "Mild", "Snacks", "lava-brownie", False, "Veg", "Brownies"),
+    105: ("Hot Fudge Sundae", "Desserts & Ice Cream", "Double vanilla bean and chocolate scoops layered with hot fudge, roasted nuts and cherry", 180, "Milk, cashews", "Mild", "Drinks", "hot-fudge-sundae", False, "Veg", "Ice Cream"),
+    106: ("Himalayan Natural Mineral Water", "Drinks", "Chilled still natural mountain mineral water served in a 750 ml glass bottle", 45, "None", "Mild", "Drinks", "mineral-water", False, "Veg", "Water"),
+    107: ("Sparkling Mineral Water", "Drinks", "Crisp effervescent sparkling spring water served over ice with a fresh lime wedge", 95, "None", "Mild", "Drinks", "sparkling-water", False, "Veg", "Water"),
+    108: ("Fresh Lime Soda", "Drinks", "Freshly squeezed Kagzi lime over chilled soda water with black salt and mint", 80, "None", "Mild", "Drinks", "lime-soda", False, "Veg", "Water"),
+    109: ("Masala Jeera Sparkler", "Drinks", "Sparkling water infused with roasted cumin, rock salt, mint and tangy lime", 85, "None", "Mild", "Drinks", "jeera-soda", False, "Veg", "Water"),
+    110: ("Belgian Chocolate Shake", "Drinks", "Thick velvety Belgian cocoa and dark chocolate ice cream blended with chilled milk", 175, "Milk", "Mild", "Drinks", "chocolate-shake", False, "Veg", "Shakes"),
+    111: ("Oreo Cookies & Cream Shake", "Drinks", "Crushed dark chocolate cookies spun with vanilla bean ice cream and whipped cream", 170, "Milk, wheat", "Mild", "Drinks", "oreo-shake", False, "Veg", "Shakes"),
+    112: ("Alphonso Mango Thick Shake", "Drinks", "Rich Ratnagiri Alphonso mango puree blended with vanilla cream and saffron", 165, "Milk", "Mild", "Drinks", "mango-shake", False, "Veg", "Shakes"),
+    113: ("Strawberry Cream Shake", "Drinks", "Fresh Mahabaleshwar strawberries blended with strawberry ice cream and cream", 165, "Milk", "Mild", "Drinks", "strawberry-shake", False, "Veg", "Shakes"),
+    114: ("Classic Cold Coffee Shake", "Drinks", "Double-shot espresso shaken with vanilla ice cream, chocolate drizzle and froth", 155, "Milk", "Mild", "Drinks", "cold-coffee", False, "Veg", "Shakes"),
+    115: ("Classic Virgin Mint Mojito", "Drinks", "Muddled garden mint leaves, fresh lime juice, cane syrup and sparkling club soda", 145, "None", "Mild", "Drinks", "virgin-mojito", False, "Veg", "Mojitos"),
+    116: ("Watermelon Mint Mojito", "Drinks", "Pressed fresh watermelon juice muddled with lime, mint leaves and crushed ice", 155, "None", "Mild", "Drinks", "watermelon-mojito", False, "Veg", "Mojitos"),
+    117: ("Green Apple Mojito", "Drinks", "Crisp green apple cooler balanced with lime, fresh mint and sparkling fizz", 155, "None", "Mild", "Drinks", "green-apple-mojito", False, "Veg", "Mojitos"),
+    118: ("Blue Curacao Lagoon Mojito", "Drinks", "Zesty citrus blue curacao refresher with mint sprigs, lemon wheels and soda", 160, "None", "Mild", "Drinks", "blue-mojito", False, "Veg", "Mojitos"),
+    119: ("Spiced Mango Mint Mojito", "Drinks", "Alphonso mango nectar muddled with mint, lime, chaat spice rim and sparkling water", 160, "None", "Mild", "Drinks", "mango-mojito", False, "Veg", "Mojitos"),
+    120: ("Artisan Cappuccino", "Drinks", "Double espresso topped with silky steamed microfoam and dusted cocoa", 130, "Milk", "Mild", "Drinks", "cappuccino", False, "Veg", "Tea & Coffee"),
+    121: ("Cafe Latte", "Drinks", "Smooth single-origin espresso poured over velvety steamed milk", 135, "Milk", "Mild", "Drinks", "cafe-latte", False, "Veg", "Tea & Coffee"),
+    122: ("Iced Americano", "Drinks", "Chilled double-shot espresso poured over crystal ice and filtered water", 120, "None", "Mild", "Drinks", "iced-americano", False, "Veg", "Tea & Coffee"),
+    123: ("Kashmiri Saffron Kahwa", "Drinks", "Fragrant green tea brewed with Kashmiri saffron, cardamom, cinnamon and almonds", 115, "Almonds", "Mild", "Drinks", "kashmiri-kahwa", False, "Veg", "Tea & Coffee"),
+    124: ("Lemon Iced Tea", "Drinks", "Chilled Assam black tea shaken with fresh lemon juice, mint and light cane syrup", 110, "None", "Mild", "Drinks", "iced-tea", False, "Veg", "Tea & Coffee"),
+    125: ("Darjeeling Green Tea", "Drinks", "Delicate first-flush Himalayan green tea served steeped with honey on the side", 90, "None", "Mild", "Drinks", "green-tea", False, "Veg", "Tea & Coffee"),
+    126: ("Butter Tandoori Roti", "Mains", "Crisp clay-oven whole-wheat flatbread brushed with cultured butter", 45, "Wheat, milk", "Mild", "Tandoor", "tandoori-roti", False, "Veg", "Chapati & Paratha"),
+    127: ("Flaky Laccha Paratha", "Mains", "Multi-layered crisp whole-wheat paratha brushed with desi ghee", 85, "Wheat, milk", "Mild", "Tandoor", "laccha-paratha", False, "Veg", "Chapati & Paratha"),
+    128: ("Gobi Paratha", "Mains", "Whole-wheat flatbread stuffed with spiced grated cauliflower, ginger and coriander", 95, "Wheat, milk", "Medium", "Tandoor", "gobi-paratha", False, "Veg", "Chapati & Paratha"),
+    129: ("Paneer Stuffed Paratha", "Mains", "Golden griddle paratha filled with spiced cottage cheese, green chilli and herbs", 115, "Wheat, milk", "Medium", "Tandoor", "paneer-paratha", False, "Veg", "Chapati & Paratha"),
+    130: ("Amritsari Masala Kulcha", "Mains", "Tandoor-baked leavened bread stuffed with spiced potatoes, onions and herbs", 105, "Wheat, milk", "Medium", "Tandoor", "masala-kulcha", False, "Veg", "Chapati & Paratha"),
+    131: ("Cheese Chilli Naan", "Mains", "Soft tandoor naan stuffed with melted mozzarella, green chilli and garlic butter", 120, "Wheat, milk", "Medium", "Tandoor", "cheese-naan", False, "Veg", "Chapati & Paratha"),
+    132: ("Roasted Garlic & Herb Bread", "Breads", "Crisp toasted artisanal baguette slices brushed with confit garlic butter and parsley", 145, "Wheat, milk", "Mild", "Tandoor", "garlic-bread", False, "Veg"),
+    133: ("Pull-Apart Cheesy Garlic Bread", "Breads", "Warm crusty loaf baked with molten mozzarella, roasted garlic butter and oregano", 185, "Wheat, milk", "Mild", "Tandoor", "cheesy-garlic-bread", False, "Veg"),
+    134: ("Chilli Cheese Garlic Toast", "Breads", "Golden sourdough slices topped with blistered green chilli, garlic confit and cheddar", 165, "Wheat, milk", "Medium", "Tandoor", "chilli-garlic-bread", False, "Veg"),
+    135: ("Herb Focaccia with Olive Oil", "Breads", "Warm rosemary and sea-salt focaccia served with cold-pressed olive oil and balsamic", 160, "Wheat", "Mild", "Tandoor", "herb-focaccia", False, "Veg"),
+    136: ("Bruschetta Al Pomodoro", "Breads", "Charred garlic sourdough crostini topped with heirloom tomatoes, basil and olive oil", 175, "Wheat", "Mild", "Snacks", "bruschetta", False, "Veg"),
+    137: ("Truffle Parmesan Garlic Knots", "Breads", "Warm oven-baked brioche knots glazed in roasted garlic-herb butter and parmesan", 170, "Wheat, milk", "Mild", "Tandoor", "garlic-knots", False, "Veg"),
+}
+MENU_SECTIONS = {}
+for category in ("Starters", "Mains", "Breads", "Drinks", "Desserts & Ice Cream"):
+    for dish_id, dish in MENU.items():
+        if dish[1] == category:
+            section = dish[10] if len(dish) > 10 else category
+            MENU_SECTIONS.setdefault(section, {})[dish_id] = dish
+
+DISH_PHOTOS = {dish[0]: dish[7] for dish in MENU.values()}
+for lassi_variant in ("Mango Lassi (meal deal)", "Mango Lassi (reward)"):
+    DISH_PHOTOS[lassi_variant] = DISH_PHOTOS["Mango Lassi"]
+
+STATIONS = ("Tandoor", "Curry", "Drinks", "Snacks")
+METHODS = ("Cash", "UPI", "Bank transfer", "Card", "Apple Pay", "Google Pay")
+REASONS = ("Call waiter", "Water", "Napkins", "Bill")
+ETA = 12 * 60
+DEAL_PRICE = 99
+REWARD_COST = 200
+TIPS = (0, 5, 10, 15)
+QUIZ = (
+    ("Which spice gives many curries their golden color?", ("Cumin", "Turmeric", "Cardamom"), 1),
+    ("Which spice is the dried stigma of a crocus?", ("Saffron", "Clove", "Nutmeg"), 0),
+    ("What gives black pepper its characteristic heat?", ("Vanillin", "Menthol", "Piperine"), 2),
+    ("Which spice is commonly used in masala chai?", ("Sumac", "Green cardamom", "Saffron"), 1),
+    ("Which spice is made from the inner bark of a tree?", ("Cinnamon", "Fenugreek", "Coriander"), 0),
+)
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tables(id INTEGER PRIMARY KEY, token TEXT UNIQUE NOT NULL);
+CREATE TABLE IF NOT EXISTS visits(id INTEGER PRIMARY KEY, table_id INTEGER NOT NULL REFERENCES tables(id),
+    opened INTEGER NOT NULL, closed INTEGER, split INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS active_visit ON visits(table_id) WHERE closed IS NULL;
+CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id),
+    status TEXT NOT NULL DEFAULT 'New', guests INTEGER NOT NULL, created INTEGER NOT NULL, sent INTEGER,
+    request_id TEXT NOT NULL UNIQUE);
+CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY, order_id INTEGER NOT NULL REFERENCES orders(id),
+    dish TEXT NOT NULL, size TEXT NOT NULL, spice TEXT NOT NULL, notes TEXT NOT NULL, qty INTEGER NOT NULL,
+    unit INTEGER NOT NULL, station TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS tickets(order_id INTEGER NOT NULL REFERENCES orders(id), station TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'Queued', changed INTEGER NOT NULL, PRIMARY KEY(order_id,station));
+CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id),
+    reason TEXT NOT NULL, created INTEGER NOT NULL, assigned INTEGER, arrived INTEGER);
+CREATE UNIQUE INDEX IF NOT EXISTS active_call ON calls(visit_id,reason) WHERE arrived IS NULL;
+CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id),
+    part INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, confirmed INTEGER,
+    UNIQUE(visit_id, part));
+CREATE TABLE IF NOT EXISTS tips(visit_id INTEGER PRIMARY KEY REFERENCES visits(id), percent INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS order_members(order_id INTEGER PRIMARY KEY REFERENCES orders(id),
+    member_id TEXT NOT NULL REFERENCES members(id), awarded INTEGER NOT NULL DEFAULT 0, redeemed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS quiz_answers(visit_id INTEGER NOT NULL REFERENCES visits(id), member_id TEXT NOT NULL REFERENCES members(id),
+    round INTEGER NOT NULL, nickname TEXT NOT NULL, correct INTEGER NOT NULL, PRIMARY KEY(visit_id,member_id,round));
+CREATE TABLE IF NOT EXISTS reviews(visit_id INTEGER PRIMARY KEY REFERENCES visits(id),
+    stars INTEGER NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL);
+"""
+
+
+@lru_cache(maxsize=1)
+def restaurant_ipv4(refresh_interval):
+    """Prefer an active Wi-Fi adapter on Windows. Cache discovery for one minute."""
+    try:
+        if os.name == "nt":
+            script = """
+                $adapters = [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()
+                $online = $adapters | Where-Object { $_.OperationalStatus -eq 'Up' }
+                foreach ($kind in 'Wireless80211','Ethernet') {
+                    foreach ($adapter in $online) {
+                        if ($adapter.NetworkInterfaceType -ne $kind) { continue }
+                        foreach ($address in $adapter.GetIPProperties().UnicastAddresses) {
+                            if ($address.Address.AddressFamily -eq 'InterNetwork' -and
+                                $address.Address.IPAddressToString -notlike '169.254.*') {
+                                $address.Address.IPAddressToString
+                                exit
+                            }
+                        }
+                    }
+                }
+            """
+            result = subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+                capture_output=True, text=True, timeout=5, check=True,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+            address = IPv4Address(result.stdout.strip())
+        else:
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as route:
+                # UDP connect selects a local route without transmitting a packet.
+                route.connect(("192.0.2.1", 9))
+                address = IPv4Address(route.getsockname()[0])
+        if not (address.is_loopback or address.is_unspecified or address.is_link_local):
+            return str(address)
+    except (OSError, ValueError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def create_app(database=None, announce=False):
+    app = Flask(__name__)
+    app.config.update(
+        DATABASE=str(database or os.environ.get("RESTAURANT_DB", ROOT / "restaurant.sqlite3")),
+        MAX_CONTENT_LENGTH=32 * 1024, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
+        SESSION_COOKIE_SECURE=os.environ.get("RESTAURANT_HTTPS") == "1",
+    )
+
+    postgres_url = os.environ.get("DATABASE_URL") if database is None else None
+
+    def db():
+        if postgres_url and "db" not in g:
+            from postgres_store import PostgresStore
+            g.db = PostgresStore(postgres_url)
+
+        if "db" not in g:
+            g.db = sqlite3.connect(app.config["DATABASE"], isolation_level=None)
+            g.db.row_factory = sqlite3.Row
+            g.db.execute("PRAGMA foreign_keys=ON")
+            g.db.execute("PRAGMA busy_timeout=5000")
+        return g.db
+
+    @app.teardown_appcontext
+    def close_db(_error):
+        connection = g.pop("db", None)
+        if connection is not None:
+            connection.close()
+
+    def one(sql, args=()):
+        return db().execute(sql, args).fetchone()
+
+    def all_rows(sql, args=()):
+        return db().execute(sql, args).fetchall()
+
+    @contextmanager
+    def write():
+        connection = db()
+        if postgres_url:
+            connection.execute("BEGIN")
+            # Serialize check-then-write operations across restaurant workers.
+            connection.execute("SELECT pg_advisory_xact_lock(713592)")
+        else:
+            connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield connection
+            connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
+
+    with app.app_context():
+        if not postgres_url:
+            db().execute("PRAGMA journal_mode=WAL")
+            db().executescript(SCHEMA)
+        with write() as conn:
+            if postgres_url:
+                conn.initialize(SCHEMA)
+            elif "payer" not in {column["name"] for column in conn.execute("PRAGMA table_info(payments)")}:
+                conn.execute("ALTER TABLE payments ADD COLUMN payer TEXT NOT NULL DEFAULT ''")
+            conn.execute("INSERT INTO settings VALUES('secret',?) ON CONFLICT DO NOTHING", (secrets.token_hex(32),))
+            app.secret_key = one("SELECT value FROM settings WHERE key='secret'")["value"]
+            if not one("SELECT 1 FROM settings WHERE key='password'"):
+                supplied = os.environ.get("RESTAURANT_PASSWORD")
+                if announce or supplied:
+                    password = supplied or secrets.token_urlsafe(12)
+                    conn.execute("INSERT INTO settings VALUES('password',?)", (generate_password_hash(password),))
+                    if not supplied:
+                        print(f"First-run staff password: {password}", flush=True)
+            if not one("SELECT 1 FROM tables"):
+                conn.executemany("INSERT INTO tables VALUES(?,?)", [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
+
+    def csrf_token():
+        if "csrf" not in session:
+            session["csrf"] = secrets.token_urlsafe(24)
+        return session["csrf"]
+
+    @app.before_request
+    def protect():
+        if request.endpoint in ("home", "customers", "guest", "guest_action", "login"):
+            session.pop("staff", None)
+        if request.method == "POST" and not secrets.compare_digest(request.form.get("csrf", ""), session.get("csrf", "~")):
+            abort(400, "This form expired. Reload the page and try again.")
+        if request.path.startswith("/ops/") and request.endpoint != "login" and not session.get("staff"):
+            return redirect(url_for("login"))
+
+    @app.after_request
+    def headers(response):
+        if request.endpoint != "static":
+            response.headers["Cache-Control"] = "no-store"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        return response
+
+    @app.context_processor
+    def globals_for_templates():
+        return dict(csrf_token=csrf_token, stations=STATIONS, methods=METHODS, reasons=REASONS, now=int(time()))
+
+    @app.template_filter("money")
+    def money(value):
+        return f"₹{value:,.0f}"
+
+    def integer(value, low, high):
+        try:
+            number = int(value)
+        except (TypeError, ValueError):
+            abort(400, "Enter a valid number.")
+        if not low <= number <= high:
+            abort(400, "Number is outside the supported range.")
+        return number
+
+    def member_id():
+        if "member" not in session:
+            session["member"] = secrets.token_urlsafe(18)
+        return session["member"]
+
+    def ensure_member(conn, member):
+        conn.execute("INSERT INTO members(id) VALUES(?) ON CONFLICT DO NOTHING", (member,))
+
+    def table_by_token(token):
+        table = one("SELECT * FROM tables WHERE token=?", (token,))
+        if table is None:
+            abort(404)
+        return table
+
+    def seating_key(table):
+        previous = one("SELECT MAX(id) AS last FROM visits WHERE table_id=? AND closed IS NOT NULL", (table["id"],))
+        return f"seating-{previous['last'] or 0}"
+
+    def visit_for(table, create=False):
+        visit = one("SELECT * FROM visits WHERE table_id=? AND closed IS NULL", (table["id"],))
+        if visit is None and create:
+            db().execute("INSERT INTO visits(table_id,opened) VALUES(?,?)", (table["id"], int(time())))
+            visit = visit_for(table)
+        return visit
+
+    def orders_for(visit_id):
+        orders = [dict(row) for row in all_rows("SELECT * FROM orders WHERE visit_id=? ORDER BY id DESC", (visit_id,))]
+        for order in orders:
+            order["items"] = all_rows("SELECT * FROM items WHERE order_id=? ORDER BY id", (order["id"],))
+            order["total"] = sum(item["unit"] * item["qty"] for item in order["items"])
+        return orders
+
+    @app.get("/")
+    def home():
+        return render_template("welcome.html")
+
+    @app.get("/m/<int:table_id>")
+    @app.get("/customers")
+    def customers(table_id=None):
+        from_card = table_id is not None
+        if not from_card:
+            table_id = request.args.get("table", type=int)
+        if table_id is not None:
+            table = one("SELECT token FROM tables WHERE id=?", (table_id,))
+            if table:
+                return redirect(url_for("guest", token=table["token"]))
+            if from_card:
+                abort(404)
+            flash("Choose one of the listed tables.")
+        return render_template("customers.html", tables=all_rows("SELECT id FROM tables ORDER BY id"))
+
+    @app.route("/ops/login", methods=["GET", "POST"])
+    def login():
+        if request.method == "POST":
+            record = one("SELECT value FROM settings WHERE key='password'")
+            if record and check_password_hash(record["value"], request.form.get("password", "")):
+                identity = member_id()
+                session.clear()
+                session["member"] = identity
+                session["staff"] = True
+                return redirect(url_for("floor"))
+            flash("That password did not match.")
+        return render_template("login.html")
+
+    @app.post("/ops/logout")
+    def logout():
+        identity = member_id()
+        session.clear()
+        session["member"] = identity
+        return redirect(url_for("login"))
+
+    @app.get("/t/<token>")
+    def guest(token):
+        table = table_by_token(token)
+        seating = seating_key(table)
+        visit = visit_for(table)
+        orders = orders_for(visit["id"]) if visit else []
+        bill = [item for order in reversed(orders) if order["status"] != "Declined" for item in order["items"]]
+        calls = all_rows("SELECT * FROM calls WHERE visit_id=? ORDER BY id DESC", (visit["id"],)) if visit else []
+        payments = all_rows("SELECT * FROM payments WHERE visit_id=? ORDER BY part", (visit["id"],)) if visit else []
+        review = one("SELECT * FROM reviews WHERE visit_id=?", (visit["id"],)) if visit else None
+        total = sum(item["unit"] * item["qty"] for item in bill)
+        can_pay = bool(bill) and all(order["status"] in ("Served", "Declined") for order in orders)
+        tab = request.args.get("view", "menu")
+        if tab not in ("menu", "orders", "service", "bill", "extras"):
+            tab = "menu"
+        tip = one("SELECT percent FROM tips WHERE visit_id=?", (visit["id"],)) if visit else None
+        tip = tip["percent"] if tip else 0
+        member = member_id()
+        rewards = one("SELECT balance FROM members WHERE id=?", (member,))
+        balance = rewards["balance"] if rewards else 0
+        earned = one("""SELECT SUM(om.awarded) AS points FROM order_members om JOIN orders o ON o.id=om.order_id
+                        WHERE om.member_id=? AND o.visit_id=?""", (member, visit["id"] if visit else 0))["points"] or 0
+        answers = all_rows("SELECT * FROM quiz_answers WHERE visit_id=? AND member_id=? ORDER BY round",
+                           (visit["id"], member)) if visit else []
+        scores = all_rows("""SELECT MIN(nickname) AS nickname,SUM(correct) AS points FROM quiz_answers WHERE visit_id=?
+            GROUP BY member_id ORDER BY points DESC,nickname""", (visit["id"],)) if visit else []
+        table_scores = all_rows("""SELECT v.table_id,SUM(q.correct) AS points FROM quiz_answers q
+            JOIN visits v ON v.id=q.visit_id WHERE v.closed IS NULL GROUP BY v.table_id ORDER BY points DESC,v.table_id""")
+        question = QUIZ[len(answers)] if len(answers) < len(QUIZ) else None
+        return render_template(
+            "guest.html", table=table, token=token, seating=seating, menu_sections=MENU_SECTIONS, dish_photos=DISH_PHOTOS,
+            visit=visit, orders=orders, bill=bill,
+            calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
+            wifi=guest_wifi() if tab == "service" else None,
+            request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
+            tip_amount=(total * tip + 50) // 100, balance=balance, earned=earned, reward_cost=REWARD_COST,
+            answers=answers, question=question, rounds=len(QUIZ), scores=scores, table_scores=table_scores,
+        )
+
+    @app.post("/t/<token>/<action>")
+    def guest_action(token, action):
+        table = table_by_token(token)
+        tab = {"order": "orders", "call": "service", "pay": "bill", "review": "bill", "quiz": "extras", "redeem": "extras"}.get(action)
+        if not tab:
+            abort(404)
+        with write() as conn:
+            visit = visit_for(table, create=action in ("order", "call", "quiz", "redeem"))
+            if visit is None:
+                abort(409, "This table has no open visit.")
+            stamp = int(time())
+            visit_id = visit["id"]
+            if request.form.get("visit") != str(visit_id) and request.form.get("visit") != seating_key(table):
+                abort(409, "This visit has changed. Reload the menu to continue.")
+            if action == "order":
+                if visit["split"]:
+                    abort(409, "This table has started paying. Ask staff before placing another order.")
+                request_id = request.form.get("request_id", "")
+                if not 16 <= len(request_id) <= 64:
+                    abort(400)
+                if one("SELECT 1 FROM orders WHERE request_id=?", (request_id,)):
+                    return redirect(url_for("guest", token=token, view=tab, submitted=request_id))
+                try:
+                    cart = loads(request.form.get("cart", ""))
+                except ValueError:
+                    abort(400, "Invalid order.")
+                if not isinstance(cart, list) or not 1 <= len(cart) <= 30:
+                    abort(400, "Add between 1 and 30 different selections.")
+                member = member_id()
+                ensure_member(conn, member)
+                lines = []
+                for line in cart:
+                    if not isinstance(line, dict):
+                        abort(400)
+                    dish = MENU.get(integer(line.get("id"), 1, max(MENU)))
+                    qty = integer(line.get("qty"), 1, 20)
+                    size, spice, notes = line.get("size"), line.get("spice"), line.get("notes", "")
+                    if size not in (("Half", "Full") if dish[8] else ("Regular",)) or spice not in ("Mild", "Medium", "Hot"):
+                        abort(400, "Invalid dish options.")
+                    if not isinstance(notes, str) or len(notes) > 160:
+                        abort(400, "Keep each note under 160 characters.")
+                    unit = dish[3] * 3 // 4 if size == "Half" else dish[3]
+                    lines.append((dish[0], size, spice, notes.strip(), qty, unit, dish[6]))
+                    if line.get("deal") is True:
+                        if dish != MENU[1]:
+                            abort(400, "This dish does not have a lassi offer.")
+                        lines.append(("Mango Lassi (meal deal)", "Regular", "Mild", "", qty, DEAL_PRICE, "Drinks"))
+                order_id = conn.execute(
+                    "INSERT INTO orders(visit_id,guests,created,request_id) VALUES(?,?,?,?) RETURNING id",
+                    (visit_id, integer(request.form.get("guests"), 1, 12), stamp, request_id),
+                ).fetchone()["id"]
+                conn.executemany("INSERT INTO items(order_id,dish,size,spice,notes,qty,unit,station) VALUES(?,?,?,?,?,?,?,?)",
+                                 [(order_id, *line) for line in lines])
+                conn.execute("INSERT INTO order_members(order_id,member_id) VALUES(?,?)", (order_id, member))
+                flash("Order placed. The team will confirm it shortly.")
+            elif action == "call":
+                reason = request.form.get("reason")
+                if reason not in REASONS:
+                    abort(400)
+                conn.execute("INSERT INTO calls(visit_id,reason,created) VALUES(?,?,?) ON CONFLICT DO NOTHING", (visit_id, reason, stamp))
+                flash("The team has your request.")
+            elif action == "pay":
+                orders = orders_for(visit_id)
+                total = sum(order["total"] for order in orders if order["status"] == "Served")
+                if not any(order["status"] == "Served" for order in orders) or any(order["status"] not in ("Served", "Declined") for order in orders):
+                    abort(409, "Payment opens once all orders have been served.")
+                split = integer(request.form.get("split"), 1, 3)
+                part = integer(request.form.get("part", 1), 1, split)
+                method = request.form.get("method")
+                tip = integer(request.form.get("tip", 0), 0, 15)
+                saved_tip = one("SELECT percent FROM tips WHERE visit_id=?", (visit_id,))
+                if (method not in METHODS or tip not in TIPS or (visit["split"] and split != visit["split"])
+                        or (saved_tip and tip != saved_tip["percent"])):
+                    abort(409, "The split or payment choice is no longer available.")
+                conn.execute("UPDATE visits SET split=? WHERE id=?", (split, visit_id))
+                conn.execute("INSERT INTO tips VALUES(?,?) ON CONFLICT DO NOTHING", (visit_id, tip))
+                total += (total * tip + 50) // 100
+                amount = total // split + (part <= total % split)
+                payer = request.form.get("payer", "").strip()
+                if len(payer) > 60:
+                    abort(400, "Use a payer name of up to 60 characters.")
+                conn.execute("INSERT INTO payments(visit_id,part,amount,method,payer) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
+                             (visit_id, part, amount, method, payer))
+                flash("Payment request sent to staff.")
+            elif action == "quiz":
+                member = member_id()
+                ensure_member(conn, member)
+                previous = all_rows("SELECT nickname FROM quiz_answers WHERE visit_id=? AND member_id=? ORDER BY round",
+                                    (visit_id, member))
+                round_number = integer(request.form.get("round"), 0, len(QUIZ) - 1)
+                nickname = previous[0]["nickname"] if previous else request.form.get("nickname", "").strip()
+                if not 1 <= len(nickname) <= 24:
+                    abort(400, "Enter a quiz nickname of up to 24 characters.")
+                if round_number == len(previous):
+                    answer = integer(request.form.get("answer"), 0, 2)
+                    correct = answer == QUIZ[round_number][2]
+                    conn.execute("INSERT INTO quiz_answers VALUES(?,?,?,?,?)", (visit_id, member, round_number, nickname, int(correct)))
+                    flash("Correct!" if correct else f"The answer was {QUIZ[round_number][1][QUIZ[round_number][2]]}.")
+            elif action == "redeem":
+                member = member_id()
+                request_id = request.form.get("request_id", "")
+                if not 16 <= len(request_id) <= 64:
+                    abort(400)
+                if one("SELECT 1 FROM orders WHERE request_id=?", (request_id,)):
+                    return redirect(url_for("guest", token=token, view=tab))
+                if visit["split"] or not conn.execute("UPDATE members SET balance=balance-? WHERE id=? AND balance>=?",
+                                                      (REWARD_COST, member, REWARD_COST)).rowcount:
+                    abort(409, "This reward is unavailable.")
+                order_id = conn.execute("INSERT INTO orders(visit_id,guests,created,request_id) VALUES(?,1,?,?) RETURNING id",
+                                        (visit_id, stamp, request_id)).fetchone()["id"]
+                conn.execute("INSERT INTO items(order_id,dish,size,spice,notes,qty,unit,station) VALUES(?,?,?,?,?,1,0,?)",
+                             (order_id, "Mango Lassi (reward)", "Regular", "Mild", "", "Drinks"))
+                conn.execute("INSERT INTO order_members(order_id,member_id,redeemed) VALUES(?,?,?)",
+                             (order_id, member, REWARD_COST))
+                flash("Reward ordered. The team will confirm it shortly.")
+            else:
+                stars = integer(request.form.get("stars"), 1, 5)
+                note = request.form.get("note", "").strip()
+                if len(note) > 500:
+                    abort(400, "Keep reviews under 500 characters.")
+                if not one("SELECT 1 FROM orders WHERE visit_id=? AND status='Served'", (visit_id,)):
+                    abort(409, "You can review your meal after it is served.")
+                conn.execute("INSERT INTO reviews VALUES(?,?,?,?) ON CONFLICT DO NOTHING", (visit_id, stars, note, stamp))
+                flash("Thank you for your feedback.")
+        return redirect(url_for("guest", token=token, view=tab, submitted=request_id if action == "order" else None))
+
+    def guest_wifi():
+        saved = one("SELECT value FROM settings WHERE key='guest_wifi'")
+        if saved:
+            return loads(saved["value"])
+        name = os.environ.get("RESTAURANT_WIFI_NAME")
+        password = os.environ.get("RESTAURANT_WIFI_PASSWORD")
+        if name and password is not None:
+            return {"name": name, "password": password}
+        return None
+
+    @app.post("/ops/tables/wifi")
+    def save_guest_wifi():
+        name = request.form.get("name", "")
+        password = request.form.get("password", "")
+        if request.form.get("security") == "open":
+            password = ""
+        elif not password:
+            flash("Enter the guest Wi-Fi password or choose Open network.")
+            return redirect("/ops/tables#guest-wifi")
+        if not name.strip() or len(name.encode("utf-8")) > 32 or len(password.encode("utf-8")) > 64:
+            flash("Use a network name of up to 32 bytes and a password of up to 64 bytes.")
+            return redirect("/ops/tables#guest-wifi")
+        with write() as conn:
+            conn.execute("INSERT INTO settings VALUES('guest_wifi',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                         (dumps({"name": name, "password": password}),))
+        flash("Guest Wi-Fi saved. Print fresh table cards.")
+        return redirect("/ops/tables")
+
+    @app.get("/ops/tables/wifi.svg")
+    def guest_wifi_qr():
+        network = guest_wifi()
+        if not network:
+            abort(404)
+        return Response(wifi_svg(network["name"], network["password"]), mimetype="image/svg+xml")
+
+    def guest_origin():
+        configured = os.environ.get("RESTAURANT_PUBLIC_URL")
+        if configured:
+            return configured.rstrip("/")
+        address = restaurant_ipv4(int(monotonic() // 60))
+        if address:
+            port = request.environ["SERVER_PORT"]
+            return f"{request.scheme}://{address}:{port}"
+        return None
+
+    @app.get("/ops/tables/<int:identifier>.svg")
+    def table_qr(identifier):
+        table = one("SELECT token FROM tables WHERE id=?", (identifier,))
+        if table is None:
+            abort(404)
+        origin = guest_origin()
+        if not origin:
+            abort(503, "Connect the restaurant computer to Wi-Fi to generate table cards.")
+        try:
+            return Response(qr_svg(origin + url_for("guest", token=table["token"])), mimetype="image/svg+xml", headers={"Cache-Control": "no-store"})
+        except ValueError as error:
+            abort(400, str(error))
+
+    @app.get("/ops/payments")
+    def payment_desk():
+        payments = all_rows("""SELECT p.*, v.table_id, v.split, v.closed FROM payments p
+            JOIN visits v ON v.id=p.visit_id
+            ORDER BY (p.confirmed IS NULL AND v.closed IS NULL) DESC, p.id DESC""")
+        bill_items = {}
+        for item in all_rows("""SELECT o.visit_id, i.* FROM items i JOIN orders o ON o.id=i.order_id
+            WHERE o.status='Served' AND EXISTS (SELECT 1 FROM payments p WHERE p.visit_id=o.visit_id)
+            ORDER BY o.id,i.id"""):
+            bill_items.setdefault(item["visit_id"], []).append(item)
+        return render_template("ops.html", tab="payments", payments=payments,
+                               bill_items=bill_items, dish_photos=DISH_PHOTOS)
+
+    @app.get("/ops/payments/<int:payment_id>/receipt")
+    def receipt(payment_id):
+        payment = one("""SELECT p.*, v.table_id, v.split, COALESCE(t.percent, 0) AS tip_percent
+            FROM payments p JOIN visits v ON v.id=p.visit_id
+            LEFT JOIN tips t ON t.visit_id=v.id
+            WHERE p.id=? AND p.confirmed IS NOT NULL""", (payment_id,))
+        if payment is None:
+            abort(404)
+        items = all_rows("""SELECT i.* FROM items i JOIN orders o ON o.id=i.order_id
+            WHERE o.visit_id=? AND o.status='Served' ORDER BY o.id,i.id""", (payment["visit_id"],))
+        subtotal = sum(item["qty"] * item["unit"] for item in items)
+        tip = (subtotal * payment["tip_percent"] + 50) // 100
+        return render_template("receipt.html", payment=payment, items=items, subtotal=subtotal,
+                               tip=tip, paid_at=datetime.fromtimestamp(payment["confirmed"]))
+
+    @app.get("/ops/tables")
+    @app.get("/ops/kitchen")
+    @app.get("/ops/orders")
+    @app.get("/ops/floor")
+    def floor():
+        tab = request.path.rsplit("/", 1)[-1]
+        stamp = int(time())
+        start = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        tables = all_rows("""SELECT t.*,v.id AS visit_id,v.split,
+            (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status='New') AS new_orders,
+            (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status IN ('Cooking','Ready')) AS in_kitchen,
+            (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status='Served') AS served_orders,
+            (SELECT COUNT(*) FROM payments p WHERE p.visit_id=v.id AND p.confirmed IS NOT NULL) AS paid_parts,
+            (SELECT COUNT(*) FROM calls c WHERE c.visit_id=v.id AND c.arrived IS NULL) AS waiting
+            FROM tables t LEFT JOIN visits v ON v.table_id=t.id AND v.closed IS NULL ORDER BY t.id""")
+        orders = [dict(row) for row in all_rows("""SELECT o.*, v.table_id FROM orders o
+            JOIN visits v ON v.id=o.visit_id WHERE v.closed IS NULL ORDER BY o.id DESC""")]
+        for order in orders:
+            order["items"] = all_rows("SELECT * FROM items WHERE order_id=?", (order["id"],))
+            order["tickets"] = {row["station"]: row for row in all_rows("SELECT * FROM tickets WHERE order_id=?", (order["id"],))}
+            order["total"] = sum(row["qty"] * row["unit"] for row in order["items"])
+        calls = all_rows("""SELECT c.*,v.table_id FROM calls c JOIN visits v ON v.id=c.visit_id
+            WHERE v.closed IS NULL ORDER BY c.arrived IS NOT NULL,c.created DESC""")
+        dispatch = next((call for call in calls if call["assigned"] and not call["arrived"]), None)
+        payments = all_rows("""SELECT p.*,v.table_id,v.split FROM payments p JOIN visits v ON v.id=p.visit_id
+            WHERE v.closed IS NULL ORDER BY p.confirmed IS NOT NULL,p.id DESC""")
+        reviews = all_rows("""SELECT r.*,v.table_id FROM reviews r JOIN visits v ON v.id=r.visit_id
+            ORDER BY r.created DESC LIMIT 12""")
+        sales = one("SELECT COALESCE(SUM(amount),0) AS amount FROM payments WHERE confirmed>=?", (start,))["amount"]
+        count = one("SELECT COUNT(*) AS count FROM orders WHERE created>=? AND status!='Declined'", (start,))["count"]
+        origin = guest_origin() if tab == "tables" else ""
+        links = {row["id"]: (origin or "") + url_for("guest", token=row["token"]) for row in tables}
+        return render_template("ops.html", tab=tab, tables=tables, orders=orders, calls=calls, dish_photos=DISH_PHOTOS,
+                               payments=payments, reviews=reviews, sales=sales, count=count, links=links, wifi=guest_wifi() if tab == "tables" else None, guest_origin=origin, stamp=stamp, dispatch=dispatch)
+
+    @app.post("/ops/action/<action>/<int:identifier>")
+    def staff_action(action, identifier):
+        tab = "floor"
+        stamp = int(time())
+        with write() as conn:
+            if action in ("send", "decline", "serve", "ticket"):
+                tab = "kitchen" if action == "ticket" else "orders"
+                order = one("""SELECT o.* FROM orders o JOIN visits v ON v.id=o.visit_id
+                    WHERE o.id=? AND v.closed IS NULL""", (identifier,))
+                if order is None:
+                    abort(404)
+                status = order["status"]
+                if action == "send" and status == "New":
+                    conn.execute("UPDATE orders SET status='Cooking',sent=? WHERE id=?", (stamp, identifier))
+                    conn.execute("""INSERT INTO tickets
+                        SELECT DISTINCT order_id,station,'Queued',? FROM items WHERE order_id=?""", (stamp, identifier))
+                elif action == "decline" and status == "New":
+                    conn.execute("UPDATE orders SET status='Declined' WHERE id=?", (identifier,))
+                    reward = one("SELECT * FROM order_members WHERE order_id=? AND redeemed>0", (identifier,))
+                    if reward:
+                        conn.execute("UPDATE members SET balance=balance+? WHERE id=?", (reward["redeemed"], reward["member_id"]))
+                elif action == "serve" and status == "Ready":
+                    conn.execute("UPDATE orders SET status='Served' WHERE id=?", (identifier,))
+                    member = one("SELECT member_id FROM order_members WHERE order_id=?", (identifier,))
+                    if member:
+                        points = one("SELECT SUM(unit*qty) AS total FROM items WHERE order_id=?", (identifier,))["total"] // 10
+                        conn.execute("UPDATE order_members SET awarded=? WHERE order_id=?", (points, identifier))
+                        conn.execute("UPDATE members SET balance=balance+? WHERE id=?", (points, member["member_id"]))
+                elif action == "ticket" and status == "Cooking":
+                    station = request.form.get("station")
+                    current = request.form.get("current")
+                    if station not in STATIONS or current not in ("Queued", "Preparing"):
+                        abort(400)
+                    conn.execute("UPDATE tickets SET status=?,changed=? WHERE order_id=? AND station=? AND status=?",
+                                 ("Preparing" if current == "Queued" else "Ready", stamp, identifier, station, current))
+                    if not one("SELECT 1 FROM tickets WHERE order_id=? AND status!='Ready'", (identifier,)):
+                        conn.execute("UPDATE orders SET status='Ready' WHERE id=?", (identifier,))
+            elif action in ("assign", "arrive"):
+                if action == "assign":
+                    conn.execute("UPDATE calls SET assigned=? WHERE id=? AND assigned IS NULL AND arrived IS NULL AND visit_id IN (SELECT id FROM visits WHERE closed IS NULL)", (stamp, identifier))
+                else:
+                    conn.execute("UPDATE calls SET arrived=? WHERE id=? AND assigned IS NOT NULL AND arrived IS NULL AND visit_id IN (SELECT id FROM visits WHERE closed IS NULL)", (stamp, identifier))
+            elif action == "confirm":
+                if request.form.get("source") == "payments":
+                    tab = "payments"
+                conn.execute("UPDATE payments SET confirmed=? WHERE id=? AND confirmed IS NULL AND visit_id IN (SELECT id FROM visits WHERE closed IS NULL)", (stamp, identifier))
+            elif action == "close":
+                closed = conn.execute("UPDATE visits SET closed=? WHERE id=? AND closed IS NULL", (stamp, identifier))
+                if closed.rowcount:
+                    flash("Table closed and ready for the next guests.")
+            else:
+                abort(404)
+        return redirect(f"/ops/{tab}")
+
+    @app.cli.command("reset-password")
+    def reset_password():
+        from getpass import getpass
+        password = getpass("New staff password: ")
+        if len(password) < 10 or password != getpass("Confirm password: "):
+            raise SystemExit("Enter matching passwords of at least 10 characters.")
+        with write() as conn:
+            conn.execute("INSERT INTO settings VALUES('password',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (generate_password_hash(password),))
+            conn.execute("UPDATE settings SET value=? WHERE key='secret'", (secrets.token_hex(32),))
+        print("Password updated. Restart the server to invalidate existing sessions.")
+
+    return app
+
+
+if __name__ == "__main__":
+    import argparse
+    parser = argparse.ArgumentParser(description="Run the Saffron House restaurant app.")
+    parser.add_argument("--host", default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=8000)
+    options = parser.parse_args()
+    create_app(announce=True).run(host=options.host, port=options.port)
