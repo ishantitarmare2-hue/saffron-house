@@ -333,8 +333,13 @@ def create_app(database=None, announce=False):
             session.pop("staff", None)
         if request.method == "POST" and not secrets.compare_digest(request.form.get("csrf", ""), session.get("csrf", "~")):
             abort(400, "This form expired. Reload the page and try again.")
-        if request.path.startswith("/ops/") and request.endpoint != "login" and not session.get("staff"):
-            return redirect(url_for("login"))
+        if request.path.startswith("/ops/") and request.endpoint != "login":
+            if not session.get("staff"):
+                return redirect(url_for("login"))
+            if session.get("staff_version") != staff_version():
+                session.pop("staff", None)
+                flash("The staff password changed. Sign in again.")
+                return redirect(url_for("login"))
 
     @app.after_request
     def headers(response):
@@ -412,18 +417,55 @@ def create_app(database=None, announce=False):
             flash("Choose one of the listed tables.")
         return render_template("customers.html", tables=all_rows("SELECT id FROM tables ORDER BY id"))
 
+    def staff_version():
+        row = one("SELECT value FROM settings WHERE key='staff_version'")
+        return row["value"] if row else None
+
     @app.route("/ops/login", methods=["GET", "POST"])
     def login():
         if request.method == "POST":
+            version = staff_version()
             record = one("SELECT value FROM settings WHERE key='password'")
             if record and check_password_hash(record["value"], request.form.get("password", "")):
                 identity = member_id()
                 session.clear()
                 session["member"] = identity
                 session["staff"] = True
+                session["staff_version"] = version
                 return redirect(url_for("floor"))
             flash("That password did not match.")
         return render_template("login.html")
+
+    @app.route("/ops/password", methods=["GET", "POST"])
+    def change_password():
+        if request.method == "POST":
+            current = request.form.get("current_password", "")
+            new = request.form.get("new_password", "")
+            record = one("SELECT value FROM settings WHERE key='password'")
+            if not record or not check_password_hash(record["value"], current):
+                flash("The current password is incorrect.")
+            elif len(new) < 8 or not new.strip():
+                flash("Choose a password with at least 8 characters.")
+            elif new != request.form.get("confirm_password"):
+                flash("The new passwords do not match.")
+            elif new == current:
+                flash("Choose a different password from the current one.")
+            else:
+                password_hash = generate_password_hash(new)
+                version = secrets.token_hex(16)
+                with write() as conn:
+                    updated = conn.execute("UPDATE settings SET value=? WHERE key='password' AND value=?",
+                                           (password_hash, record["value"]))
+                    if not updated.rowcount:
+                        flash("The password changed during this update. Sign in again.")
+                        return redirect(url_for("login"))
+                    conn.execute("""INSERT INTO settings VALUES('staff_version',?)
+                                    ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (version,))
+                session["staff_version"] = version
+                session["csrf"] = secrets.token_urlsafe(24)
+                flash("Staff password changed. Other staff devices must sign in again.")
+                return redirect(url_for("floor"))
+        return render_template("ops.html", tab="password")
 
     @app.post("/ops/logout")
     def logout():
