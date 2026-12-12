@@ -1,5 +1,7 @@
 import os
 import secrets
+from hashlib import sha256
+from urllib.request import Request, urlopen
 import socket
 import subprocess
 from functools import lru_cache
@@ -182,6 +184,8 @@ QUIZ = (
 )
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS staff_resets(
+    digest TEXT PRIMARY KEY, requested BIGINT NOT NULL, recipient_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS tables(id INTEGER PRIMARY KEY, token TEXT UNIQUE NOT NULL);
 CREATE TABLE IF NOT EXISTS visits(id INTEGER PRIMARY KEY, table_id INTEGER NOT NULL REFERENCES tables(id),
@@ -333,7 +337,7 @@ def create_app(database=None, announce=False):
             session.pop("staff", None)
         if request.method == "POST" and not secrets.compare_digest(request.form.get("csrf", ""), session.get("csrf", "~")):
             abort(400, "This form expired. Reload the page and try again.")
-        if request.path.startswith("/ops/") and request.endpoint != "login":
+        if request.path.startswith("/ops/") and request.endpoint not in ("login", "forgot_password", "reset_staff_password"):
             if not session.get("staff"):
                 return redirect(url_for("login"))
             if session.get("staff_version") != staff_version():
@@ -345,6 +349,7 @@ def create_app(database=None, announce=False):
     def headers(response):
         if request.endpoint != "static":
             response.headers["Cache-Control"] = "no-store"
+        response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
         return response
@@ -436,6 +441,76 @@ def create_app(database=None, announce=False):
             flash("That password did not match.")
         return render_template("login.html")
 
+    def invalidate_staff_access(conn, version):
+        conn.execute("""INSERT INTO settings VALUES('staff_version',?)
+                        ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (version,))
+        conn.execute("DELETE FROM staff_resets")
+
+    def recovery_email():
+        return os.getenv("STAFF_RECOVERY_EMAIL", "").strip().lower()
+
+    def digest(value):
+        return sha256(value.encode()).hexdigest()
+
+    @app.route("/ops/forgot-password", methods=["GET", "POST"])
+    def forgot_password():
+        address = recovery_email()
+        key = os.getenv("RESEND_API_KEY")
+        origin = os.getenv("RESTAURANT_PUBLIC_URL", "").rstrip("/")
+        enabled = bool(address and key and origin.startswith("https://"))
+        if request.method == "POST" and enabled:
+            if request.form.get("email", "").strip().lower() == address:
+                token = secrets.token_urlsafe(32)
+                now = int(time())
+                with write() as conn:
+                    conn.execute("DELETE FROM staff_resets WHERE requested <= ?", (now - 900,))
+                    recent = one("SELECT COUNT(*) AS n, MAX(requested) AS last FROM staff_resets")
+                    if recent["n"] >= 3 or (recent["last"] and recent["last"] > now - 60):
+                        return redirect(url_for("forgot_password", sent=1))
+                    conn.execute("INSERT INTO staff_resets VALUES(?,?,?)", (digest(token), now, digest(address)))
+                link = origin + url_for("reset_staff_password") + "#" + token
+                payload = {
+                    "from": os.getenv("STAFF_MAIL_FROM", "Saffron House <onboarding@resend.dev>"),
+                    "to": [address],
+                    "subject": "Reset your Saffron House staff password",
+                    "text": f"Use this link within 15 minutes to reset the shared staff password.\n\n{link}\n\nIf you didn't request this, ignore this email."
+                }
+                message = Request("https://api.resend.com/emails", data=dumps(payload).encode(),
+                                  headers={"Authorization": "Bearer " + key, "Content-Type": "application/json",
+                                           "User-Agent": "SaffronHouse/1.0"})
+                try:
+                    with urlopen(message, timeout=12) as response:
+                        response.read()
+                except OSError:
+                    app.logger.error("Staff recovery email delivery failed.")
+                    with write() as conn:
+                        conn.execute("DELETE FROM staff_resets WHERE digest=?", (digest(token),))
+                    flash("Email delivery failed. Please try again later.")
+                    return redirect(url_for("forgot_password"))
+            return redirect(url_for("forgot_password", sent=1))
+        return render_template("recovery.html", enabled=enabled, sent=request.args.get("sent") == "1")
+
+    @app.route("/ops/reset-password", methods=["GET", "POST"])
+    def reset_staff_password():
+        if request.method == "POST":
+            password = request.form.get("new_password", "")
+            token = request.form.get("token", "")
+            if len(password) < 8 or not password.strip() or password != request.form.get("confirm_password"):
+                flash("Enter the same password twice, using at least 8 characters.")
+                return render_template("recovery.html", reset=True, token=token)
+            with write() as conn:
+                reset = one("""SELECT digest FROM staff_resets WHERE digest=? AND requested>?
+                               AND recipient_hash=?""", (digest(token), int(time()) - 900, digest(recovery_email())))
+                if not reset:
+                    flash("That link is invalid or expired. Request a new link.")
+                    return redirect(url_for("forgot_password"))
+                conn.execute("UPDATE settings SET value=? WHERE key='password'", (generate_password_hash(password),))
+                invalidate_staff_access(conn, secrets.token_hex(16))
+            session.clear()
+            flash("Password reset. Sign in with your new staff password.")
+            return redirect(url_for("login"))
+        return render_template("recovery.html", reset=True)
+
     @app.route("/ops/password", methods=["GET", "POST"])
     def change_password():
         if request.method == "POST":
@@ -459,8 +534,7 @@ def create_app(database=None, announce=False):
                     if not updated.rowcount:
                         flash("The password changed during this update. Sign in again.")
                         return redirect(url_for("login"))
-                    conn.execute("""INSERT INTO settings VALUES('staff_version',?)
-                                    ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (version,))
+                    invalidate_staff_access(conn, version)
                 session["staff_version"] = version
                 session["csrf"] = secrets.token_urlsafe(24)
                 flash("Staff password changed. Other staff devices must sign in again.")
@@ -822,6 +896,7 @@ def create_app(database=None, announce=False):
             raise SystemExit("Enter matching passwords of at least 10 characters.")
         with write() as conn:
             conn.execute("INSERT INTO settings VALUES('password',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (generate_password_hash(password),))
+            invalidate_staff_access(conn, secrets.token_hex(16))
             conn.execute("UPDATE settings SET value=? WHERE key='secret'", (secrets.token_hex(32),))
         print("Password updated. Restart the server to invalidate existing sessions.")
 
