@@ -34,7 +34,7 @@ def build(tag, target):
             subprocess.run(args, cwd=tmp, check=True)
 
         run(jdk / "javac", "--release", "8", "-classpath", jar, "-d", classes,
-            SOURCE / "DiningActivity.java")
+            *sorted(SOURCE.glob("*.java")))
         run(jdk / "java", "-cp", tools / "lib/d8.jar", "com.android.tools.r8.D8",
             "--lib", jar, "--min-api", "23", "--output", tmp, *sorted(classes.rglob("*.class")))
         run(tools / "aapt2", "compile", "--dir", SOURCE / "res", "-o", "res.zip")

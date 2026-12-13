@@ -20,6 +20,7 @@ public class DiningActivity extends Activity {
     private WebView browser;
     private String origin;
     private boolean showingError;
+    private AppUpdates updates;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -37,6 +38,8 @@ public class DiningActivity extends Activity {
         addAction(bar, "Reload", v -> browser.reload());
         addAction(bar, "Server", v -> editServer());
         layout.addView(bar);
+        updates = new AppUpdates(this, layout);
+        addAction(bar, "Updates", v -> updates.check(true));
         browser = new WebView(this);
         layout.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(layout);
@@ -78,9 +81,27 @@ public class DiningActivity extends Activity {
         Button button = new Button(this, null, android.R.attr.borderlessButtonStyle);
         button.setText(label);
         button.setAllCaps(false);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setPadding(0, 0, 0, 0);
         button.setTextColor(Color.WHITE);
         button.setOnClickListener(action);
         bar.addView(button, new LinearLayout.LayoutParams(0, -2, 1));
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        updates.resume();
+    }
+
+    @Override protected void onPause() {
+        updates.pause();
+        super.onPause();
+    }
+
+    @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == AppUpdates.INSTALL_PERMISSION) updates.permissionResult();
     }
 
     private void editServer() {

@@ -1,10 +1,13 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    package="com.saffronhouse.dining" android:versionCode="5" android:versionName="1.4">
+    package="com.saffronhouse.dining" android:versionCode="1006000" android:versionName="1.6">
     <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="35"/>
     <uses-permission android:name="android.permission.INTERNET"/>
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
     <application android:label="Saffron House" android:icon="@drawable/house"
         android:allowBackup="false" android:usesCleartextTraffic="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
+        <provider android:name=".UpdateProvider" android:authorities="com.saffronhouse.dining.updates"
+            android:exported="false" android:grantUriPermissions="true"/>
         <activity android:name=".DiningActivity" android:exported="true"
             android:windowSoftInputMode="adjustResize" android:configChanges="orientation|screenSize|keyboardHidden">
             <intent-filter>

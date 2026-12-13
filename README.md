@@ -91,6 +91,8 @@ Guests can play **Menu Match**, **Tic-Tac-Toe**, **Guess the Dish**, **Kitchen E
 
 The APK opens the hosted app in Android WebView. Use **Home** to return to the start page, **Reload** to refresh or **Server** to connect to your own deployment. On iPhone, iPad and desktop, use the [web app](https://saffron-house-2kro.onrender.com/).
 
+**In-app updates (v1.6 and later).** Install v1.6 or newer once from GitHub if you have an older build. The app checks for a newer stable release when it starts and hourly while in use. Tap **Updates** to check now, **Later** to hide the offer for a day, or **Update** to download it. Before opening the Android installer, the app verifies the file checksum, package, version and signing certificate. Android may ask you to allow installs from Saffron House. You confirm the installation yourself.
+
 <details>
 <summary>APK verification · SHA-256</summary>
 
