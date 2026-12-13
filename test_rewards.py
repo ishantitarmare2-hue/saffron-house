@@ -104,6 +104,7 @@ class TestGameRewards(unittest.TestCase):
             self.action('ticket',1,station='Drinks',current=state)
         self.action('serve',1)
         self.assertEqual(self.wallet()['balance'],240)
+        self.assertIn('Food<strong>240 pts', self.staff.get('/ops/rewards').text)
         for oid,(key,cost) in enumerate(REWARDS.items(),2):
             self.redeem(key)
             self.assertEqual(self.wallet()['balance'],240-cost)
@@ -115,6 +116,36 @@ class TestGameRewards(unittest.TestCase):
         self.redeem(8,status=409)
         self.assertEqual(self.wallet()['balance'],240)
 
+    def test_staff_rewards(self):
+        self.assertEqual(self.c.get('/ops/rewards').status_code, 302)
+        self.assertIn('No rewards activity yet', self.staff.get('/ops/rewards').text)
+        self.win_all()
+        html = self.c.get(self.url+'?view=extras').text
+        code = html.split('Rewards ID · ')[1].split('<')[0]
+        self.redeem(8)
+        other = self.staff.application.test_client()
+        other.get(self.url+'?view=extras')
+        with other.session_transaction() as other_session:
+            csrf = other_session['csrf']
+        self.assertEqual(other.post(self.url+'/games/standings',data=dict(game='photo',
+            seed=0, moves='[0,3,6,7,1]', csrf=csrf, seating='seating-0')).status_code, 200)
+        desk = self.staff.get('/ops/rewards').text
+        self.assertEqual(desk.count('class="panel ledger-entry"'), 2)
+        self.assertIn('Points earned<strong>140</strong>', desk)
+        detail = self.staff.get('/ops/rewards?q='+code.lower()).text
+        self.assertEqual(detail.count('class="panel ledger-entry"'),1)
+        for expected in ['Guest',code,'Masala Chai','Awaiting staff','Games<strong>120 pts',
+                         'Pending<strong>100 pts','Available balance</small><strong>20 pts']:
+            self.assertIn(expected, detail)
+        self.assertIn('No matching customers',self.staff.get('/ops/rewards?table=2').text)
+        self.action('decline',1)
+        self.action('close',1)
+        history = self.staff.get('/ops/rewards?scope=closed&q=guest').text
+        self.assertIn('Refunded',history)
+        self.assertIn('Redeemed<strong>0 pts',history)
+        self.assertIn('Available balance</small><strong>120 pts',history)
+        self.assertIn('No matching customers',self.staff.get('/ops/rewards?scope=open').text)
+
     def test_reward_order(self):
         self.win_all()
         self.redeem(8)
@@ -122,6 +153,8 @@ class TestGameRewards(unittest.TestCase):
         for state in ['Queued','Preparing']:
             self.action('ticket',1,station='Drinks',current=state)
         self.action('serve',1)
+        self.assertIn('Redeemed<strong>100 pts', self.staff.get('/ops/rewards').text)
+        self.assertIn('Free items served<strong>1', self.staff.get('/ops/rewards').text)
         bill = self.c.get(self.url+'?view=bill').text
         self.assertIn('Masala Chai (reward)',bill)
         self.assertIn('No payment is needed',bill)

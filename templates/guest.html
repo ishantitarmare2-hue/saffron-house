@@ -433,7 +433,7 @@
     <section id="rewards" class="panel loyalty-card" data-balance="{{ balance }}">
       <div class="row">
         <div><p class="eyebrow">Saffron Rewards</p>
-          <h2><span data-wallet>{{ balance }}</span> pts</h2>
+          <h2><span data-wallet>{{ balance }}</span> pts</h2><small>Rewards ID · {{ reward_code }}</small>
         </div>
         <span class="reward-gains">This visit<br>Games +<span data-game-earned>{{ rankings.wins.values()|sum }}</span> · Food +{{ earned or 0 }}</span>
       </div>

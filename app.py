@@ -650,6 +650,9 @@ def create_app(database=None, announce=False):
         conn.execute("UPDATE members SET balance=balance+? WHERE id=?", (GAME_BONUS, member))
         return GAME_BONUS
 
+    def reward_code(member):
+        return sha256(("saffron-rewards:" + member).encode()).hexdigest()[:10].upper()
+
     def wallet(table, member):
         rows = all_rows("""SELECT m.balance, r.game, r.bonus FROM members m
             LEFT JOIN visits v ON v.table_id=? AND v.closed IS NULL
@@ -738,7 +741,7 @@ def create_app(database=None, announce=False):
             rewards=REWARDS, reward_menu=MENU, game_bonus=GAME_BONUS, win_score=WIN_SCORE,
             balance=rankings["balance"] if rankings else 0,
             answers=answers, question=question, rounds=len(QUIZ), scores=scores, game_names=GAME_NAMES,
-            rankings=rankings,
+            rankings=rankings, reward_code=reward_code(member),
         )
 
     @app.post("/t/<token>/<action>")
@@ -936,6 +939,76 @@ def create_app(database=None, announce=False):
             return Response(qr_svg(origin + url_for("guest", token=table["token"])), mimetype="image/svg+xml", headers={"Cache-Control": "no-store"})
         except ValueError as error:
             abort(400, str(error))
+
+    @app.get("/ops/rewards")
+    def reward_desk():
+        scope = request.args.get("scope", "all")
+        if scope not in ("all", "open", "closed"):
+            abort(400)
+        table_id = integer(request.args.get("table", 0), 0, 99999)
+        search = request.args.get("q", "").strip()[:40]
+        page = integer(request.args.get("page", 1), 1, 1000000)
+        # Keep each food award and redemption on one row, even for multi-item orders.
+        rows = all_rows("""
+            WITH activity AS (
+                SELECT o.visit_id, om.member_id, om.awarded, om.redeemed, o.id AS order_id,
+                       o.created, o.status, NULL AS game, 0 AS bonus
+                FROM order_members om JOIN orders o ON o.id=om.order_id
+                UNION ALL
+                SELECT visit_id,member_id,0,0,NULL,NULL,NULL,game,bonus FROM game_rewards
+                UNION ALL
+                SELECT visit_id,member_id,0,0,NULL,NULL,NULL,NULL,0 FROM game_bests
+                UNION ALL
+                SELECT visit_id,member_id,0,0,NULL,NULL,NULL,NULL,0 FROM quiz_answers WHERE round=0
+            )
+            SELECT a.*, m.balance, v.table_id, v.closed, q.nickname,
+                CASE WHEN a.redeemed>0 THEN
+                    (SELECT i.dish FROM items i WHERE i.order_id=a.order_id ORDER BY i.id LIMIT 1)
+                END AS dish
+            FROM activity a JOIN visits v ON v.id=a.visit_id JOIN members m ON m.id=a.member_id
+            LEFT JOIN quiz_answers q ON q.visit_id=v.id AND q.member_id=a.member_id AND q.round=0
+            WHERE (?=0 OR v.table_id=?) AND
+                (?='all' OR (?='open' AND v.closed IS NULL) OR (?='closed' AND v.closed IS NOT NULL))
+            ORDER BY (v.closed IS NULL) DESC, v.id DESC, a.order_id DESC, a.member_id
+        """, (table_id, table_id, scope, scope, scope))
+        customers = {}
+        for row in rows:
+            member = row["member_id"]
+            if member not in customers:
+                customers[member] = dict(code=reward_code(member), names=[], tables=[], balance=row["balance"],
+                    food=0, games=0, spent=0, pending=0, wins={}, redemptions=[], active=False)
+            guest = customers[member]
+            if row["nickname"] and row["nickname"] not in guest["names"]:
+                guest["names"].append(row["nickname"])
+            if row["table_id"] not in guest["tables"]:
+                guest["tables"].append(row["table_id"])
+            guest["active"] |= row["closed"] is None
+            guest["food"] += row["awarded"]
+            guest["games"] += row["bonus"]
+            if row["game"]:
+                name = GAME_NAMES.get(row["game"], row["game"])
+                guest["wins"][name] = guest["wins"].get(name, 0) + row["bonus"]
+            if row["redeemed"]:
+                status = row["status"]
+                if status == "Served":
+                    guest["spent"] += row["redeemed"]
+                elif status != "Declined":
+                    guest["pending"] += row["redeemed"]
+                guest["redemptions"].append(dict(order=row["order_id"], table=row["table_id"],
+                    time=datetime.fromtimestamp(row["created"]).strftime("%d %b %Y · %H:%M"),
+                    cost=row["redeemed"], status=status, photo=DISH_PHOTOS.get(row["dish"]),
+                    name=row["dish"].removesuffix(" (reward)")))
+        matches = [g for g in customers.values() if search.casefold() in
+                   " ".join([g["code"], *g["names"]]).casefold()]
+        count = len(matches)
+        pages = max(1, (count+14)//15)
+        page = min(page, pages)
+        return render_template("ops.html", tab="rewards", guests=matches[(page-1)*15:page*15],
+            count=count, page=page, pages=pages, scope=scope, table_id=table_id, search=search,
+            tables=all_rows("SELECT id FROM tables ORDER BY id"),
+            earned=sum(g["food"]+g["games"] for g in matches),
+            served=sum(item["status"]=="Served" for g in matches for item in g["redemptions"]),
+            pending=sum(g["pending"]>0 for g in matches))
 
     @app.get("/ops/payments")
     def payment_desk():

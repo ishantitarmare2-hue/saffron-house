@@ -8,6 +8,9 @@
   <title>{% block title %}Saffron House{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static',filename='style.css', v='07') }}">
   <script defer src="{{ url_for('static',filename='app.js') }}"></script>
+  {% if tab == 'rewards' %}
+  <link rel="stylesheet" href="{{ url_for('static',filename='staff_rewards.css') }}">
+  {% endif %}
   {% if tab == 'extras' %}
   <link rel="stylesheet" href="{{ url_for('static',filename='games.css', v=3) }}">
   <script defer src="{{ url_for('static',filename='games.js', v=3) }}"></script>

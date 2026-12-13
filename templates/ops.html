@@ -3,7 +3,7 @@
 {% block title %}{{ tab|title }} · Saffron House Operations{% endblock %}
 {% block body_class %}ops-page{% endblock %}
 {% block content %}
-{% set section_title = {'floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','password':'Change password'}[tab] %}
+{% set section_title = {'floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
 <div class="ops-shell">
   <aside class="sidebar">
     <div class="sidebar-brand-card">
@@ -17,7 +17,7 @@
 
     <nav id="staff-nav" aria-label="Staff navigation">
       <p class="sidebar-section-label">Workspace</p>
-      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('tables','Table QR codes','ops-tables'),('password','Change password','lock')] %}
+      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('tables','Table QR codes','ops-tables'),('password','Change password','lock')] %}
       <a href="/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
         <span class="sidebar-icon-well">{{ icon(ico, 'icon sidebar-icon') }}</span>
         <span>{{ label }}</span>
@@ -185,6 +185,9 @@
         </div>
       </section>
     </div>
+
+    {% elif tab == 'rewards' %}
+    {% include 'staff_rewards.html' %}
 
     {% elif tab == 'payments' %}
     <section class="panel" data-live aria-label="Customer payments">

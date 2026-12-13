@@ -1,0 +1,72 @@
+<form class="ledger-filters" method="get" action="/ops/rewards" role="search">
+  <label>Customer
+    <input type="search" name="q" value="{{ search }}" maxlength="40" placeholder="Rewards ID or quiz nickname">
+  </label>
+  <label>Table
+    <select name="table">
+      <option value="0">All tables</option>
+      {% for table in tables %}<option value="{{ table.id }}" {% if table_id == table.id %}selected{% endif %}>Table {{ '%02d'|format(table.id) }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Visits
+    <select name="scope">
+      {% for key, name in [('all','All visits'),('open','Open tables'),('closed','Past visits')] %}
+      <option value="{{ key }}" {% if scope == key %}selected{% endif %}>{{ name }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <button class="button primary">Apply</button>
+  <a class="button outline" href="/ops/rewards">Reset</a>
+</form>
+<section data-live class="ledger" aria-label="Customer rewards">
+  <div class="ledger-overview">
+    <div>Customers<strong>{{ count }}</strong></div>
+    <div>Points earned<strong>{{ earned }}</strong></div>
+    <div>Free items served<strong>{{ served }}</strong></div>
+    <div>Customers waiting<strong>{{ pending }}</strong></div>
+  </div>
+  <p class="ledger-help">Find the guest’s Rewards ID in Extras → Rewards. Each ID represents one browser or app. Filters apply to activity, while the balance always shows all available points.</p>
+  {% for guest in guests %}
+  <article class="panel ledger-entry">
+    <header>
+      <div>
+        <p class="eyebrow">{{ 'Open' if guest.active else 'Past visit' }} · {{ 'Table' if guest.tables|length == 1 else 'Tables' }} {% for t in guest.tables %}{{ '%02d'|format(t) }}{{ ', ' if not loop.last }}{% endfor %}</p>
+        <h2>{{ guest.names[0] if guest.names else 'Guest ' ~ guest.code[-4:] }}</h2>
+        <small>Rewards ID · <b>{{ guest.code }}</b></small>
+      </div>
+      <div class="ledger-balance"><small>Available balance</small><strong>{{ guest.balance }} pts</strong></div>
+    </header>
+    <div class="ledger-numbers">
+      <div>Earned<strong>{{ guest.games + guest.food }} pts</strong></div>
+      <div>Games<strong>{{ guest.games }} pts</strong></div>
+      <div>Food<strong>{{ guest.food }} pts</strong></div>
+      <div>Redeemed<strong>{{ guest.spent }} pts</strong></div>
+      <div>Pending<strong>{{ guest.pending }} pts</strong></div>
+    </div>
+    {% if guest.wins %}
+    <div class="ledger-wins">{% for name, points in guest.wins|dictsort %}<span>{{ name }} +{{ points }}</span>{% endfor %}</div>
+    {% endif %}
+    {% if guest.redemptions %}
+    <h3>Free dishes &amp; drinks</h3>
+    {% for item in guest.redemptions %}
+    <div class="ledger-order">
+      {% if item.photo %}<img src="{{ url_for('static', filename='dishes/' ~ item.photo ~ '.webp') }}" alt="" loading="lazy" width="54" height="54">{% endif %}
+      <div class="ledger-dish"><strong>{{ item.name }}</strong><small>Order #{{ item.order }} · Table {{ '%02d'|format(item.table) }} · {{ item.time }}</small></div>
+      <span class="ledger-state {{ item.status|lower }}">{{ {'New':'Awaiting staff','Declined':'Refunded'}.get(item.status,item.status) }}</span>
+      <strong>{{ item.cost }} pts</strong>
+    </div>
+    {% endfor %}
+    {% else %}<p class="ledger-help">No free items requested.</p>{% endif %}
+  </article>
+  {% else %}
+  <div class="panel"><h2>{{ 'No matching customers' if search or table_id or scope != 'all' else 'No rewards activity yet' }}</h2>
+  <p class="ledger-help">{{ 'Try a different ID, table or visit filter.' if search or table_id or scope != 'all' else 'Customers will appear here after placing an order or recording a game score.' }}</p></div>
+  {% endfor %}
+  {% if pages > 1 %}
+  <nav class="actions" aria-label="Customer pages">
+    {% if page > 1 %}<a class="button outline" href="{{ url_for('reward_desk', page=page-1, q=search, table=table_id, scope=scope) }}">Previous</a>{% endif %}
+    <span>{{ page }} of {{ pages }}</span>
+    {% if page < pages %}<a class="button outline" href="{{ url_for('reward_desk', page=page+1, q=search, table=table_id, scope=scope) }}">Next</a>{% endif %}
+  </nav>
+  {% endif %}
+</section>
