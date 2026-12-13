@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% from "ui.html" import icon with context %}
+{% block title %}Receipt #{{ payment.id }} · Saffron House{% endblock %}
+{% block body_class %}receipt-page{% endblock %}
+{% block content %}
+<main class="receipt" {% if request.args.get('print') == '1' %}data-print-on-load{% endif %}>
+  <nav class="receipt-tools">
+    <a class="back-pill" href="{{ url_for('payment_desk') }}">{{ icon('arrow-left') }}<span>Payments</span></a>
+    <button class="button primary compact" type="button" data-print>{{ icon('print') }}<span>Print receipt</span></button>
+  </nav>
+  <header class="receipt-header">
+    <div class="receipt-brand">
+      <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
+      <div>
+        <h1>Saffron House</h1>
+        <p class="eyebrow">Dining receipt · #{{ payment.id }}</p>
+      </div>
+    </div>
+    <div class="receipt-meta">
+      <div><span>Date &amp; Time</span><strong>{{ paid_at.strftime('%d %b %Y, %I:%M %p') }}</strong></div>
+      <div><span>Table</span><strong>Table {{ '%02d'|format(payment.table_id) }}</strong></div>
+      {% if payment.payer %}<div><span>Guest</span><strong>{{ payment.payer }}</strong></div>{% endif %}
+    </div>
+  </header>
+  <table aria-label="Itemized table bill">
+    <thead><tr><th scope="col">Dish</th><th scope="col">Qty</th><th scope="col">Unit price</th><th scope="col">Amount</th></tr></thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td><strong>{{ item.dish }}</strong><small>{{ item.size }} · {{ item.spice }}</small></td>
+        <td>{{ item.qty }}</td>
+        <td>{{ item.unit|money }}</td>
+        <td><strong>{{ (item.qty * item.unit)|money }}</strong></td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <div class="receipt-summary">
+    <div class="line"><span>Food subtotal</span><strong>{{ subtotal|money }}</strong></div>
+    {% if payment.tip_percent %}<div class="line"><span>Tip ({{ payment.tip_percent }}%)</span><strong>{{ tip|money }}</strong></div>{% endif %}
+    <div class="line total"><strong>Table total</strong><strong>{{ (subtotal + tip)|money }}</strong></div>
+    <div class="line receipt-paid">
+      <div><strong>Amount paid</strong><small>{{ payment.method }}{% if payment.split > 1 %} · Share {{ payment.part }} of {{ payment.split }}{% endif %}</small></div>
+      <strong>{{ payment.amount|money }}</strong>
+    </div>
+  </div>
+  <footer class="receipt-footer">
+    <p>Thank you for dining with Saffron House.</p>
+  </footer>
+</main>
+{% endblock %}

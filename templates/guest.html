@@ -1,0 +1,503 @@
+{% extends "base.html" %}
+{% from "ui.html" import csrf, alerts, ordered_item, icon, diet_mark with context %}
+{% block title %}Table {{ '%02d'|format(table.id) }} · Saffron House{% endblock %}
+{% block body_class %}guest-page{% endblock %}
+{% block content %}
+{% set visit_key = visit.id if visit else seating %}
+{% set active_orders = orders|rejectattr('status', 'in', ['Served', 'Declined'])|list|length %}
+{% set active_calls = calls|rejectattr('arrived')|list|length %}
+<header class="guest-header">
+  <div class="guest-width topbar">
+    <a class="brand" aria-label="Saffron House home" href="{{ url_for('home') }}">
+      <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
+      <span class="brand-text">Saffron House<small>Dine-in experience</small></span>
+    </a>
+    <div class="topbar-actions">
+      <span class="table-tag"><i class="live-dot" aria-hidden="true"></i>Table {{ '%02d'|format(table.id) }}</span>
+      <a class="icon-pill" href="{{ url_for('home') }}" aria-label="Back to restaurant home" title="Restaurant home">{{ icon('home') }}</a>
+    </div>
+  </div>
+</header>
+
+<nav class="guest-nav" aria-label="Guest navigation">
+  <div class="guest-nav-dock">
+    {% for name,label,ico in [('menu','Menu','nav-menu'),('orders','Orders','nav-orders'),('service','Service','nav-service'),('extras','Extras','nav-extras'),('bill','Bill','nav-bill')] %}
+    <a href="{{ url_for('guest',token=token,view=name) }}" {% if tab==name %}aria-current="page"{% endif %}>
+      <span class="nav-icon-wrap">
+        {{ icon(ico, 'icon nav-icon') }}
+        {% if name == 'orders' and active_orders %}<span class="nav-badge" aria-label="{{ active_orders }} active">{{ active_orders }}</span>{% endif %}
+        {% if name == 'service' and active_calls %}<span class="nav-badge" aria-label="{{ active_calls }} open">{{ active_calls }}</span>{% endif %}
+      </span>
+      <span class="nav-label">{{ label }}</span>
+    </a>
+    {% endfor %}
+  </div>
+</nav>
+
+<main class="guest-width guest-main" data-token="{{ token }}" data-visit="{{ seating }}" data-deal-price="{{ deal_price }}">
+  {{ alerts() }}
+
+  {% if tab == 'menu' %}
+  <section class="guest-intro menu-cover">
+    <div class="guest-intro-copy">
+      <p class="eyebrow">Table {{ '%02d'|format(table.id) }} · Dine-in Menu</p>
+      <h1>The dining room<br><em>menu</em></h1>
+      <div class="intro-pills">
+        <span class="intro-pill">{{ icon('orders') }} ~12 min kitchen prep</span>
+        <span class="intro-pill">{{ icon('users') }} Shared table bill</span>
+      </div>
+    </div>
+    <figure class="cover-plate"><img src="{{ url_for('static',filename='dishes/bharwan-aloo.webp') }}" alt="Plated stuffed tandoori potatoes"><figcaption>Bharwan Tandoori Aloo</figcaption></figure>
+  </section>
+
+  <div class="menu-controls">
+    <div class="controls-top-row">
+      <label class="search">
+        {{ icon('search', 'icon search-icon') }}
+        <input id="dish-search" type="search" placeholder="Search curries, biryani, drinks, ice cream..." aria-label="Search dishes">
+        <button type="button" id="dish-search-clear" class="search-clear" aria-label="Clear search" hidden>{{ icon('close') }}</button>
+      </label>
+
+      <fieldset class="diet-filter" aria-label="Dietary preference">
+        <legend class="sr-only">Dietary preference</legend>
+        {% for diet,short in [('All dishes','All'),('Veg','Veg'),('Non-veg','Non-veg')] %}
+        <label class="diet-pill diet-{{ 'all' if loop.first else 'veg' if diet == 'Veg' else 'nonveg' }}">
+          <input type="radio" name="diet" value="{{ diet }}" {{ 'checked' if loop.first else '' }}>
+          {% if diet == 'Veg' %}{{ diet_mark('Veg') }}{% elif diet == 'Non-veg' %}{{ diet_mark('Non-veg') }}{% endif %}
+          <span>{{ short }}</span>
+        </label>
+        {% endfor %}
+      </fieldset>
+    </div>
+
+    <div class="chips category-tabs" aria-label="Menu categories">
+      {% for category,ico in [('All','cat-all'), ('Starters','cat-starters'), ('Mains','cat-mains'), ('Breads','cat-breads'), ('Drinks','cat-drinks'), ('Desserts & Ice Cream','cat-desserts')] %}
+      <button type="button" data-category="{{ category }}" class="chip category-tab{{ ' selected' if loop.first else '' }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">
+        {{ icon(ico, 'icon cat-icon') }}
+        <span>{{ category }}</span>
+      </button>
+      {% endfor %}
+    </div>
+
+    <div id="main-filters" class="chips main-filters subfilter-tray" role="group" aria-label="Main course sections" hidden>
+      <span class="subfilter-label">Course</span>
+      {% for section,label in [('All','All mains'),('Dal','Dal'),('Bhaji','Bhaji'),('Rice & Biryani','Rice & Biryani'),('Non-veg Curries','Non-veg Curries'),('Chapati & Paratha','Chapati & Paratha')] %}
+      <button type="button" class="chip sub-chip{{ ' selected' if loop.first else '' }}" data-main-filter="{{ section }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+
+    <div id="dessert-filters" class="chips main-filters subfilter-tray" role="group" aria-label="Desserts and ice cream sections" hidden>
+      <span class="subfilter-label">Treat</span>
+      {% for section,label in [('All','All desserts'),('Sweets','Sweets'),('Brownies','Brownies'),('Ice Cream','Ice Cream')] %}
+      <button type="button" class="chip sub-chip{{ ' selected' if loop.first else '' }}" data-dessert-filter="{{ section }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+
+    <div id="drink-filters" class="chips main-filters subfilter-tray" role="group" aria-label="Drink sections" hidden>
+      <span class="subfilter-label">Serve</span>
+      {% for section,label in [('All','All drinks'),('Water','Water'),('Shakes','Shakes'),('Mojitos','Mojitos'),('Tea & Coffee','Tea & Coffee'),('Traditional','Traditional')] %}
+      <button type="button" class="chip sub-chip{{ ' selected' if loop.first else '' }}" data-drink-filter="{{ section }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% for section, dishes in menu_sections.items() %}
+  <section class="menu-group" aria-labelledby="menu-section-{{ loop.index }}">
+    <div class="section-heading">
+      <h2 id="menu-section-{{ loop.index }}">{{ section }}</h2>
+      <span class="section-count">{{ dishes|length }} dishes</span>
+    </div>
+    <div class="menu-list">
+    {% for id,dish in dishes.items() %}
+    <article class="dish" data-diet="{{ dish[9] }}" data-category="{{ dish[1] }}" data-section="{{ section }}" data-search="{{ (dish[0] ~ ' ' ~ dish[2] ~ ' ' ~ dish[1] ~ ' ' ~ section)|lower }}">
+      <div class="dish-media">
+        <img class="dish-photo" src="{{ url_for('static', filename='dishes/' ~ dish[7] ~ '.webp') }}" alt="{{ dish[0] }}" width="320" height="200" loading="lazy">
+        <span class="dish-badge-diet">{{ diet_mark(dish[9]) }}</span>
+        {% if id == 1 %}<span class="dish-badge-deal">Mango Lassi Deal</span>{% endif %}
+      </div>
+      <div class="dish-copy">
+        <div class="dish-meta-row">
+          <span class="eyebrow">{{ dish[1] }}</span>
+          <span class="spice-tag spice-{{ dish[5]|lower }}">{{ dish[5] }}</span>
+        </div>
+        <h3>{{ dish[0] }}</h3>
+        <p>{{ dish[2] }}</p>
+      </div>
+      <div class="dish-footer">
+        <div class="dish-price-block">
+          <strong>{{ dish[3]|money }}</strong>
+          {% if dish[8] %}<small>Half / Full</small>{% endif %}
+        </div>
+        <div class="dish-actions">
+          <button type="button" class="add" aria-haspopup="dialog" aria-controls="dish-dialog" aria-label="View and customize {{ dish[0] }}" data-dish='{{ ([id] + dish|list)|tojson }}'>Customize</button>
+          {% if not visit or not visit.split %}
+          <div class="dish-stepper" role="group" aria-label="{{ dish[0] }} quantity">
+            <button type="button" data-minus aria-label="Remove one {{ dish[0] }}" disabled>−</button>
+            <output aria-label="{{ dish[0] }} quantity">0</output>
+            <button type="button" data-plus aria-label="Add one {{ dish[0] }}">+</button>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    </article>
+    {% endfor %}
+    </div>
+  </section>
+  {% endfor %}
+
+  <section id="empty-menu" class="panel empty" hidden>
+    <h2>No matching dishes</h2>
+    <p>Try clearing your search or switching category and dietary filters.</p>
+  </section>
+
+  <a class="photo-credits" href="{{ url_for('static',filename='dishes/credits.html') }}">Menu photo credits</a>
+
+  {% if not visit or not visit.split %}
+  <button type="button" class="button primary basket-button" id="open-basket" disabled>
+    <span class="basket-cta-left">{{ icon('bill') }}<span>Review order</span></span>
+    <span class="basket-pill" id="basket-count" aria-live="polite">0 items · ₹0</span>
+  </button>
+  {% endif %}
+
+  <dialog id="dish-dialog" aria-labelledby="dish-title">
+    <form id="dish-form">
+      <button class="close-button" type="button" data-close aria-label="Close">{{ icon('close') }}</button>
+      <img id="dish-full-photo" alt="">
+      <div class="dialog-body">
+        <p class="eyebrow" id="dish-category"></p>
+        <div class="row"><h2 id="dish-title"></h2><strong id="dish-unit-price"></strong></div>
+        <p id="dish-description" class="dialog-desc"></p>
+        <div class="allergens">
+          <span class="allergen-label">{{ icon('alert') }}<strong>Allergens</strong></span>
+          <span id="dish-allergens"></span>
+        </div>
+        <div class="fields">
+          <label>Portion<select id="dish-size"></select></label>
+          <label>Spice level<select id="dish-spice"><option>Mild</option><option>Medium</option><option>Hot</option></select></label>
+        </div>
+        <div class="fields">
+          <label>Quantity<input id="dish-qty" type="number" min="1" max="20" value="1" required></label>
+          <label>Kitchen note<input id="dish-notes" maxlength="160" placeholder="e.g. No onions, extra spicy"></label>
+        </div>
+        <label class="deal-option" id="dish-deal-option" hidden>
+          <input type="checkbox" id="dish-deal">
+          <span><strong>Add Mango Lassi · {{ deal_price|money }} each</strong><small>Meal deal · contains milk</small></span>
+        </label>
+        {% if not visit or not visit.split %}
+        <button class="button primary wide" id="add-dish">Add to order</button>
+        {% else %}
+        <p class="notice">This table has already started paying.</p>
+        {% endif %}
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="basket-dialog" aria-labelledby="basket-title">
+    <form action="{{ url_for('guest_action',token=token,action='order') }}" method="post" id="basket-form">
+      {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}"><input type="hidden" name="request_id" value="{{ request_id }}"><input id="basket-data" type="hidden" name="cart">
+      <button class="close-button" type="button" data-close aria-label="Close">{{ icon('close') }}</button>
+      <div class="dialog-body">
+        <p class="eyebrow">Table {{ '%02d'|format(table.id) }}</p>
+        <h2 id="basket-title">Your order</h2>
+        <div id="basket-lines"></div>
+        <template id="basket-row">
+          <div class="line basket-row">
+            <div class="basket-item-summary">
+              <img class="basket-photo" alt="" width="80" height="80">
+              <div class="basket-copy">
+                <strong data-name></strong>
+                <small data-options></small>
+                <strong data-subtotal></strong>
+              </div>
+            </div>
+            <div class="dish-stepper" role="group">
+              <button type="button" data-edit="minus">−</button>
+              <output></output>
+              <button type="button" data-edit="plus">+</button>
+            </div>
+            <div class="basket-item-actions">
+              <button type="button" class="text-button" data-customize aria-haspopup="dialog" aria-controls="dish-dialog">Edit</button>
+              <button type="button" class="text-button danger" data-edit="remove">Remove</button>
+            </div>
+          </div>
+        </template>
+        <label class="guests-field">Number of guests at table<input name="guests" type="number" min="1" max="12" value="2" required></label>
+        <button class="button primary wide" id="place-order">Place order</button>
+      </div>
+    </form>
+  </dialog>
+  {% endif %}
+
+  {% if tab == 'orders' %}
+  <div class="guest-intro compact">
+    <div>
+      <p class="eyebrow">Live Kitchen Tracking</p>
+      <h1>Your orders</h1>
+    </div>
+    <span class="live-label"><i aria-hidden="true"></i> Auto-updating</span>
+  </div>
+  <div class="stack" data-live>
+    {% if not orders %}
+    <section class="panel empty">
+      <span class="empty-icon">{{ icon('menu') }}</span>
+      <h2>No orders yet</h2>
+      <p>Browse the menu to send your first round to the kitchen.</p>
+      <a class="button primary" href="{{ url_for('guest',token=token) }}">Browse menu</a>
+    </section>
+    {% endif %}
+    {% for order in orders %}
+    <article class="panel order-track">
+      <div class="row order-track-head">
+        <div>
+          <p class="eyebrow">{{ order.guests }} guests</p>
+          <h2>Order #{{ order.id }}</h2>
+        </div>
+        <span class="status {{ order.status|lower }}">{{ order.status }}</span>
+      </div>
+
+      {% if order.status != 'Declined' %}
+      <ol class="order-stepper" aria-label="Order progress">
+        {% set step_idx = {'New': 1, 'Cooking': 2, 'Ready': 3, 'Served': 4}.get(order.status, 1) %}
+        <li class="{{ 'done' if step_idx >= 1 else '' }} {{ 'current' if step_idx == 1 else '' }}"><span>Placed</span></li>
+        <li class="{{ 'done' if step_idx >= 2 else '' }} {{ 'current' if step_idx == 2 else '' }}"><span>Cooking</span></li>
+        <li class="{{ 'done' if step_idx >= 3 else '' }} {{ 'current' if step_idx == 3 else '' }}"><span>Ready</span></li>
+        <li class="{{ 'done' if step_idx >= 4 else '' }} {{ 'current' if step_idx == 4 else '' }}"><span>Served</span></li>
+      </ol>
+      {% endif %}
+
+      {% if order.status == 'New' %}<p class="status-note">Waiting for staff confirmation before firing to the kitchen.</p>{% endif %}
+      {% if order.status == 'Cooking' %}<div class="timer"><strong data-countdown="{{ order.sent + eta }}">—</strong><span>Estimated time</span></div>{% endif %}
+      {% if order.status == 'Ready' %}<p class="status-note ready-note">{{ icon('check') }} Your food is plated and on its way to your table.</p>{% endif %}
+      {% if order.status == 'Declined' %}<p class="status-note declined-note">{{ icon('alert') }} Staff declined this order. Please speak with your server.</p>{% endif %}
+
+      <div class="ordered-items-list">
+        {% for item in order['items'] %}
+        {{ ordered_item(item, dish_photos) }}
+        {% endfor %}
+      </div>
+      <div class="line total"><strong>Order total</strong><strong>{{ order.total|money }}</strong></div>
+    </article>
+    {% endfor %}
+  </div>
+  <a class="button outline wide guest-more" href="{{ url_for('guest',token=token,view='extras') }}">{{ icon('extras') }}<span>Play the spice quiz &amp; check rewards</span></a>
+  <template id="submitted-order" data-submitted="{{ request.args.get('submitted','') }}"></template>
+  {% endif %}
+
+  {% if tab == 'service' %}
+  <div class="guest-intro compact">
+    <div>
+      <p class="eyebrow">Table Concierge</p>
+      <h1>Need anything?</h1>
+    </div>
+    <span class="live-label"><i aria-hidden="true"></i> Live desk</span>
+  </div>
+  <section class="panel call-panel">
+    <form method="post" action="{{ url_for('guest_action',token=token,action='call') }}">
+      {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}">
+      <button class="call-main" name="reason" value="Call waiter">
+        {{ icon('service') }}
+        <span>Call waiter</span>
+      </button>
+      <p class="call-hint">Or tap a quick request for your table:</p>
+      <div class="quick-requests">
+        {% for reason in reasons[1:] %}
+        <button class="quick-request-btn" name="reason" value="{{ reason }}">
+          {% if reason == 'Water' %}{{ icon('water') }}{% elif reason == 'Napkins' %}{{ icon('napkins') }}{% else %}{{ icon('bill') }}{% endif %}
+          <span>{{ reason }}</span>
+        </button>
+        {% endfor %}
+      </div>
+    </form>
+  </section>
+
+  <div class="stack" data-live>
+    {% if calls %}
+    <section class="panel">
+      <h2>Active service requests</h2>
+      {% for call in calls[:5] %}
+      <div class="line">
+        <div>
+          <strong>{{ call.reason }}</strong>
+          <small>{% if call.arrived %}Completed{% elif call.assigned %}A server is heading to Table {{ '%02d'|format(table.id) }}{% else %}Sent to floor desk{% endif %}</small>
+        </div>
+        <span class="status {{ 'ready' if call.arrived else 'cooking' if call.assigned else 'new' }}">{{ 'At your table' if call.arrived else 'On the way' if call.assigned else 'Requested' }}</span>
+      </div>
+      {% endfor %}
+    </section>
+    {% endif %}
+  </div>
+
+  {% if wifi %}
+  <section class="panel wifi">
+    <div class="wifi-info">
+      <span class="wifi-icon">{{ icon('wifi') }}</span>
+      <div>
+        <p class="eyebrow">Complimentary Guest Wi-Fi</p>
+        <h2>{{ wifi.name }}</h2>
+        <code>{{ wifi.password or "Open network" }}</code>
+      </div>
+    </div>
+    {% if wifi.password %}<button type="button" class="button outline compact" data-copy="{{ wifi.password }}">{{ icon('copy') }}<span>Copy password</span></button>{% endif %}
+  </section>
+  {% endif %}
+
+  {% endif %}
+
+  {% if tab == 'bill' %}
+  <div class="guest-intro compact">
+    <div>
+      <p class="eyebrow">Check &amp; Settlement</p>
+      <h1>Your table bill</h1>
+    </div>
+    <span class="table-tag dark">Table {{ '%02d'|format(table.id) }}</span>
+  </div>
+
+  <div class="stack" data-live>
+    <section class="panel bill-card">
+      <div class="row">
+        <h2>Itemized check</h2>
+        <span class="muted">{{ bill|length }} line{{ '' if bill|length == 1 else 's' }}</span>
+      </div>
+      {% if not bill %}
+      <p class="empty-inline">No items on this bill yet. Orders appear here once placed.</p>
+      {% else %}
+      <div class="ordered-items-list">
+        {% for item in bill %}{{ ordered_item(item, dish_photos, show_unit=true) }}{% endfor %}
+      </div>
+      <div class="bill-totals">
+        <div class="line"><span>Food subtotal</span><strong>{{ total|money }}</strong></div>
+        {% if tip %}<div class="line"><span>Tip ({{ tip }}%)</span><strong>{{ tip_amount|money }}</strong></div>{% endif %}
+        <div class="line total"><strong>Total payable</strong><strong>{{ (total + tip_amount)|money }}</strong></div>
+      </div>
+      {% endif %}
+    </section>
+
+    {% if can_pay %}
+    <section class="panel">
+      <h2>Pay at table</h2>
+      {% if payments %}
+      <div class="payment-shares-list">
+        {% for payment in payments %}
+        <div class="line">
+          <span>Share {{ payment.part }} · {{ payment.method }}</span>
+          <span class="status {{ 'ready' if payment.confirmed else 'new' }}">{{ payment.amount|money }} · {{ 'Paid' if payment.confirmed else 'Awaiting staff' }}</span>
+        </div>
+        {% endfor %}
+      </div>
+      {% endif %}
+      {% if not visit.split or payments|length < visit.split %}
+      <form class="stack payment-form" method="post" action="{{ url_for('guest_action',token=token,action='pay') }}" data-total="{{ total }}" data-paid="{{ payments|map(attribute='part')|list|tojson }}">
+        {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}">
+        <div class="fields">
+        {% if visit.split %}<input type="hidden" name="split" value="{{ visit.split }}">{% else %}<label>Split bill<select name="split"><option value="1">Pay in full</option><option value="2">2 ways</option><option value="3">3 ways</option></select></label>{% endif %}
+        <label>Share<select name="part"></select></label>
+        </div>
+        {% if visit.split %}<input type="hidden" name="tip" value="{{ tip }}">{% else %}<label>Add a tip<select name="tip">{% for percent in tip_choices %}<option value="{{ percent }}">{{ (percent ~ '%') if percent else 'No tip' }}</option>{% endfor %}</select></label>{% endif %}
+        <label>Name on receipt (optional)<input name="payer" maxlength="60" autocomplete="given-name" placeholder="Guest name"></label>
+        <label>Payment method<select name="method">{% for method in methods %}<option>{{ method }}</option>{% endfor %}</select></label>
+        <button class="button primary wide">Request payment <span data-pay-amount></span></button>
+      </form>
+      {% endif %}
+    </section>
+    {% elif bill %}
+    <p class="notice">{{ icon('orders') }}<span>You can split and pay once all active orders have been served.</span></p>
+    {% endif %}
+
+    {% if review or can_pay %}
+    <section class="panel">
+      <h2>How was your meal?</h2>
+      {% if review %}
+      <p class="review-stars">{{ '★' * review.stars }}{{ '☆' * (5-review.stars) }}</p>
+      {% if review.note %}<p class="review-note-copy">“{{ review.note }}”</p>{% endif %}
+      <p>Thank you for sharing your feedback with Saffron House.</p>
+      {% else %}
+      <form class="stack" method="post" action="{{ url_for('guest_action',token=token,action='review') }}">
+        {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}">
+        <fieldset class="rating"><legend>Tap to rate your experience</legend>
+          {% for star in range(1,6) %}<label><input type="radio" name="stars" value="{{ star }}" required><span aria-hidden="true">★</span><span class="sr-only">{{ star }} of 5 stars</span></label>{% endfor %}
+        </fieldset>
+        <label>Comments<textarea name="note" maxlength="500" rows="3" placeholder="Tell us about your favourite dish or service (optional)"></textarea></label>
+        <button class="button outline">Send review</button>
+      </form>
+      {% endif %}
+    </section>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if tab == 'extras' %}
+  <div class="guest-intro compact">
+    <div>
+      <p class="eyebrow">While You Wait</p>
+      <h1>Rewards &amp; spice quiz</h1>
+    </div>
+    <div class="hero-emblem small" aria-hidden="true">{{ icon('extras') }}</div>
+  </div>
+  <div class="stack" data-live>
+    <section class="panel loyalty-card">
+      <div class="row">
+        <div>
+          <p class="eyebrow">Saffron Rewards</p>
+          <h2>{{ balance }} pts</h2>
+        </div>
+        {% if earned %}<span class="status ready">+{{ earned }} this visit</span>{% endif %}
+      </div>
+      <progress class="reward-progress" value="{{ balance if balance < reward_cost else reward_cost }}" max="{{ reward_cost }}" aria-label="Progress toward a free mango lassi"></progress>
+      <div class="row reward-meta">
+        <small>{{ balance if balance < reward_cost else reward_cost }} / {{ reward_cost }} pts</small>
+        <small>Free Mango Lassi</small>
+      </div>
+      <p class="loyalty-copy">Earn 1 point for every {{ 10|money }} of served food. Redeem {{ reward_cost }} points anytime before payment starts.</p>
+      {% if balance >= reward_cost and (not visit or not visit.split) %}
+      <form class="extra-action" method="post" action="{{ url_for('guest_action',token=token,action='redeem') }}">
+        {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}"><input type="hidden" name="request_id" value="{{ request_id }}">
+        <button class="button primary">Redeem Mango Lassi</button>
+      </form>
+      {% endif %}
+    </section>
+
+    <section class="panel">
+      <div class="row">
+        <h2>Spice trivia</h2>
+        <span class="status ready">{{ 'Round ' ~ (answers|length + 1) ~ ' of ' ~ rounds if question else 'Complete' }}</span>
+      </div>
+      {% if question %}
+      <form class="stack extra-action quiz-form" method="post" action="{{ url_for('guest_action',token=token,action='quiz') }}">
+        {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}"><input type="hidden" name="round" value="{{ answers|length }}">
+        {% if not answers %}<label>Your nickname<input name="nickname" maxlength="24" placeholder="Enter a table nickname" required></label>{% endif %}
+        <fieldset class="quiz-options"><legend>{{ question[0] }}</legend>
+          {% for option in question[1] %}<label class="quiz-option-card"><input type="radio" name="answer" value="{{ loop.index0 }}" required><span>{{ option }}</span></label>{% endfor %}
+        </fieldset>
+        <button class="button primary">Lock in answer</button>
+      </form>
+      {% else %}
+      <div class="quiz-complete">
+        <strong>{{ answers|sum(attribute='correct') }} / {{ rounds }} correct</strong>
+        <p>Thanks for playing! Check how your table ranks below.</p>
+      </div>
+      {% endif %}
+    </section>
+
+    <div class="leaderboard-grid">
+      <section class="panel">
+        <h2>Table {{ '%02d'|format(table.id) }} players</h2>
+        {% for player in scores %}
+        <div class="line"><span>{{ loop.index }}. {{ player.nickname }}</span><strong>{{ player.points }} pts</strong></div>
+        {% else %}<p>Be the first at your table to answer.</p>{% endfor %}
+      </section>
+      <section class="panel">
+        <h2>Dining room standings</h2>
+        {% for score in table_scores %}
+        <div class="line">
+          <span>{{ loop.index }}. Table {{ '%02d'|format(score.table_id) }}{% if score.table_id == table.id %} <em class="you-tag">You</em>{% endif %}</span>
+          <strong>{{ score.points }} pts</strong>
+        </div>
+        {% else %}<p>Scores appear as tables join the quiz.</p>{% endfor %}
+      </section>
+    </div>
+  </div>
+  {% endif %}
+</main>
+
+
+{% endblock %}

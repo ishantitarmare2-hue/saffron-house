@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% from "ui.html" import csrf, alerts, icon with context %}
+{% block title %}Staff sign-in · Saffron House{% endblock %}
+{% block body_class %}login-page{% endblock %}
+{% block content %}
+<main class="login-card">
+  <div class="login-head">
+    <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
+    <div>
+      <p class="eyebrow">Saffron House · Operations</p>
+      <h1>Staff sign-in</h1>
+    </div>
+  </div>
+  <p class="login-subtitle">Sign in to access the floor overview, order desk, kitchen display, and payments.</p>
+  {{ alerts() }}
+  <form method="post" class="stack">
+    {{ csrf() }}
+    <label>Staff password
+      <div class="input-with-action">
+        <input type="password" name="password" required autocomplete="current-password" placeholder="Enter staff password" autofocus>
+        <button type="button" class="input-action" data-toggle-password aria-label="Show password">{{ icon('eye') }}</button>
+      </div>
+    </label>
+    <button class="button primary wide">Open workspace {{ icon('arrow-right') }}</button>
+    <a class="text-link" href="{{ url_for('forgot_password') }}">Forgot password?</a>
+      </form>
+  <div class="login-footer">
+    <a class="button outline" href="{{ url_for('customers') }}">{{ icon('menu') }} Customer ordering</a>
+    <a class="text-link" href="{{ url_for('home') }}">{{ icon('home') }} Home</a>
+  </div>
+</main>
+{% endblock %}

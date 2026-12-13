@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% from "ui.html" import csrf, alerts, icon with context %}
+{% block title %}Staff password recovery · Saffron House{% endblock %}
+{% block body_class %}login-page{% endblock %}
+{% block content %}
+<main class="login-card">
+  <div class="login-head">
+    <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
+    <div>
+      <p class="eyebrow">Saffron House · Staff</p>
+      <h1>{{ 'Reset password' if reset else 'Check your email' if sent else 'Forgot password?' }}</h1>
+    </div>
+  </div>
+  {{ alerts() }}
+  {% if reset %}
+    <form method="post" class="stack">
+      {{ csrf() }}
+      <input type="hidden" id="reset-token" name="token" value="{{ token|default('') }}">
+      <p class="login-subtitle">Use at least 8 characters. All staff devices will need to sign in again.</p>
+      <label>New password<input type="password" name="new_password" autocomplete="new-password" minlength="8" required></label>
+      <label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" minlength="8" required></label>
+      <button class="button primary">Reset password</button>
+    </form>
+  {% elif not enabled %}
+    <p class="login-subtitle">Email recovery is waiting for the restaurant owner to set up email delivery.</p>
+  {% elif sent %}
+    <p class="login-subtitle">If the email matches the owner’s address, a reset link will arrive shortly. It expires in 15 minutes. Check your spam folder too.</p>
+    <a class="text-link" href="{{ url_for('forgot_password') }}">Try again</a>
+  {% else %}
+    <form method="post" class="stack">
+      {{ csrf() }}
+      <label>Restaurant owner’s email<input type="email" name="email" autocomplete="email" required></label>
+      <button class="button primary">Send reset link</button>
+    </form>
+  {% endif %}
+  <a class="text-link" href="{{ url_for('login') }}">{{ icon('arrow-left') }} Back to staff sign-in</a>
+</main>
+{% endblock %}

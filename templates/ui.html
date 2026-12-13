@@ -1,0 +1,128 @@
+{% macro icon(name, cls='icon') -%}
+<svg class="{{ cls }}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+  {%- if name == 'menu' -%}
+    <path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2"/><path d="M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/>
+  {%- elif name == 'orders' -%}
+    <circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>
+  {%- elif name == 'service' -%}
+    <path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>
+  {%- elif name == 'extras' -%}
+    <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"/>
+  {%- elif name == 'bill' -%}
+    <path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/>
+  {%- elif name == 'floor' -%}
+    <rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/>
+  {%- elif name == 'order-desk' -%}
+    <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect width="6" height="4" x="9" y="3" rx="1"/><path d="M9 12h6"/><path d="M9 16h4"/>
+  {%- elif name == 'kitchen' -%}
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>
+  {%- elif name == 'payments' -%}
+    <path d="M6 3h12"/><path d="M6 8h12"/><path d="m6 13 8.5 8"/><path d="M6 13h3"/><path d="M9 13c6.667 0 6.667-10 0-10"/>
+  {%- elif name == 'tables' -%}
+    <rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3"/><path d="M21 21v.01"/><path d="M12 7v3a2 2 0 0 1-2 2H7"/><path d="M3 12h.01"/><path d="M12 3h.01"/><path d="M12 16v.01"/><path d="M16 12h1"/><path d="M21 12v.01"/><path d="M12 21v-1"/>
+  {%- elif name == 'home' -%}
+    <path d="m3 9 9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><polyline points="9 22 9 12 15 12 15 22"/>
+  {%- elif name == 'search' -%}
+    <circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/>
+  {%- elif name == 'close' -%}
+    <path d="M18 6 6 18"/><path d="m6 6 12 12"/>
+  {%- elif name == 'arrow-left' -%}
+    <path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>
+  {%- elif name == 'arrow-right' -%}
+    <path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>
+  {%- elif name == 'wifi' -%}
+    <path d="M12 20h.01"/><path d="M2 8.82a15 15 0 0 1 20 0"/><path d="M5 12.859a10 10 0 0 1 14 0"/><path d="M8.5 16.429a5 5 0 0 1 7 0"/>
+  {%- elif name == 'copy' -%}
+    <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+  {%- elif name == 'print' -%}
+    <polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/>
+  {%- elif name == 'lock' -%}
+    <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+  {%- elif name == 'eye' -%}
+    <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>
+  {%- elif name == 'alert' -%}
+    <path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4"/><path d="M12 17h.01"/>
+  {%- elif name == 'users' -%}
+    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>
+  {%- elif name == 'check' -%}
+    <path d="M20 6 9 17l-5-5"/>
+  {%- elif name == 'logout' -%}
+    <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" x2="9" y1="12" y2="12"/>
+  {%- elif name == 'water' -%}
+    <path d="M12 2.69l5.66 5.66a8 8 0 1 1-11.31 0z"/>
+  {%- elif name == 'napkins' -%}
+    <path d="M12 3v18"/><path d="M5 7h14l-2 14H7L5 7Z"/>
+  {%- elif name == 'cat-all' -%}
+    <rect width="7" height="7" x="3" y="3" rx="1.5"/><rect width="7" height="7" x="14" y="3" rx="1.5"/><rect width="7" height="7" x="3" y="14" rx="1.5"/><rect width="7" height="7" x="14" y="14" rx="1.5"/>
+  {%- elif name == 'cat-starters' -%}
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>
+  {%- elif name == 'cat-mains' -%}
+    <path d="M3 12h18"/><path d="M5 12a7 7 0 0 0 14 0"/><path d="M8 21h8"/><path d="M12 19v2"/><path d="M9 5c0 1.5 1 2 1 3.5"/><path d="M14 4c0 1.5 1 2 1 3.5"/>
+  {%- elif name == 'cat-breads' -%}
+    <path d="M4 11c0-4 3.5-7 8-7s8 3 8 7v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6Z"/><path d="M9 8v4"/><path d="M15 8v4"/>
+  {%- elif name == 'cat-drinks' -%}
+    <path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4Z"/><path d="M6 2v3"/><path d="M10 2v3"/><path d="M14 2v3"/>
+  {%- elif name == 'cat-desserts' -%}
+    <path d="M7 11a5 5 0 0 1 10 0"/><path d="M7 11h10l-5 10-5-10Z"/><circle cx="12" cy="4.5" r="1.5"/>
+  {%- elif name == 'nav-menu' -%}
+    <circle cx="12" cy="12" r="4.5" fill="currentColor" fill-opacity="0.18"/><circle cx="12" cy="12" r="4.5"/><path d="M4 4v4.5a2 2 0 0 0 2 2V20"/><path d="M6 4v4.5"/><path d="M19.5 4v16"/><path d="M19.5 4c1.3 1.4 1.8 3.2 1.8 5.5h-1.8"/>
+  {%- elif name == 'nav-orders' -%}
+    <circle cx="12" cy="13" r="8" fill="currentColor" fill-opacity="0.16"/><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.8 1.6"/><path d="M9.5 2.5h5"/><path d="M12 2.5V5"/>
+  {%- elif name == 'nav-service' -%}
+    <path d="M5 17a7 7 0 0 1 14 0Z" fill="currentColor" fill-opacity="0.18"/><path d="M5 17a7 7 0 0 1 14 0"/><path d="M2.5 17h19"/><path d="M12 10V7"/><path d="M9.5 7h5"/><path d="M4 20.5h16"/>
+  {%- elif name == 'nav-extras' -%}
+    <path d="m12 3 2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4Z" fill="currentColor" fill-opacity="0.18"/><path d="m12 3 2.4 5.6L20 11l-5.6 2.4L12 19l-2.4-5.6L4 11l5.6-2.4Z"/><path d="M19 4v3"/><path d="M17.5 5.5h3"/>
+  {%- elif name == 'nav-bill' -%}
+    <path d="M5 3v18l2.5-1.5L10 21l2-1.5L14 21l2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5Z" fill="currentColor" fill-opacity="0.16"/><path d="M5 3v18l2.5-1.5L10 21l2-1.5L14 21l2.5-1.5L19 21V3l-2.5 1.5L14 3l-2 1.5L10 3 7.5 4.5Z"/><path d="M8.5 9h7"/><path d="M8.5 13h7"/><path d="M8.5 17h4"/>
+  {%- elif name == 'ops-floor' -%}
+    <rect width="7" height="7" x="3" y="3" rx="1.8" fill="currentColor" fill-opacity="0.2"/><rect width="7" height="7" x="3" y="3" rx="1.8"/><rect width="7" height="7" x="14" y="3" rx="1.8"/><rect width="7" height="7" x="14" y="14" rx="1.8" fill="currentColor" fill-opacity="0.2"/><rect width="7" height="7" x="14" y="14" rx="1.8"/><rect width="7" height="7" x="3" y="14" rx="1.8"/>
+  {%- elif name == 'ops-orders' -%}
+    <path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2" fill="currentColor" fill-opacity="0.16"/><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect width="6" height="4" x="9" y="3" rx="1"/><path d="M9 12h6"/><path d="M9 16h4"/>
+  {%- elif name == 'ops-kitchen' -%}
+    <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z" fill="currentColor" fill-opacity="0.2"/><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>
+  {%- elif name == 'ops-payments' -%}
+    <circle cx="12" cy="12" r="9.5" fill="currentColor" fill-opacity="0.16"/><circle cx="12" cy="12" r="9.5"/><path d="M8.5 8h7"/><path d="M8.5 11.2h7"/><path d="m8.5 14.5 5 4"/><path d="M8.5 14.5h2.2c3.2 0 3.2-6.5 0-6.5"/>
+  {%- elif name == 'ops-tables' -%}
+    <rect width="5.5" height="5.5" x="3" y="3" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect width="5.5" height="5.5" x="3" y="3" rx="1.2"/><rect width="5.5" height="5.5" x="15.5" y="3" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect width="5.5" height="5.5" x="15.5" y="3" rx="1.2"/><rect width="5.5" height="5.5" x="3" y="15.5" rx="1.2" fill="currentColor" fill-opacity="0.22"/><rect width="5.5" height="5.5" x="3" y="15.5" rx="1.2"/><path d="M15.5 15.5h5.5v5.5h-5.5z"/><path d="M12 7v4"/><path d="M7 12h10"/><path d="M12 16v5"/>
+  {%- elif name == 'ops-home' -%}
+    <path d="m3 9.5 9-7 9 7V20a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 20Z" fill="currentColor" fill-opacity="0.16"/><path d="m3 9.5 9-7 9 7V20a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 20Z"/><path d="M9.5 21.5V13h5v8.5"/>
+  {%- endif -%}
+</svg>
+{%- endmacro %}
+
+{% macro diet_mark(diet) -%}
+<span class="diet-mark {{ 'veg' if diet == 'Veg' else 'nonveg' }}" title="{{ diet }}" aria-label="{{ diet }}"><i></i></span>
+{%- endmacro %}
+
+{% macro csrf() %}<input type="hidden" name="csrf" value="{{ csrf_token() }}">{% endmacro %}
+
+{% macro alerts() %}
+  {% for message in get_flashed_messages() %}
+  <p class="notice" role="status">{{ icon('check', 'icon notice-icon') }}<span>{{ message }}</span></p>
+  {% endfor %}
+{% endmacro %}
+
+{% macro staff_action(action,id,label,style='button',station='',current='') %}
+  <form method="post" action="{{ url_for('staff_action', action=action, identifier=id) }}">
+    {{ csrf() }}
+    {% if station %}<input type="hidden" name="station" value="{{ station }}"><input type="hidden" name="current" value="{{ current }}">{% endif %}
+    <button class="{{ style }}">{{ label }}</button>
+  </form>
+{% endmacro %}
+
+{% macro ordered_item(item, dish_photos, show_unit=false, show_total=true) %}
+<div class="line ordered-item">
+  <div class="basket-item-summary">
+    {% set photo = dish_photos.get(item.dish) %}
+    {% if photo %}<img class="basket-photo" src="{{ url_for('static', filename='dishes/' ~ photo ~ '.webp') }}" alt="" width="80" height="80" loading="lazy">{% endif %}
+    <div class="ordered-dish-details">
+      <div class="ordered-dish-head">
+        <strong><span class="qty-pill">{{ item.qty }}×</span> {{ item.dish }}</strong>
+        {% if show_total %}<strong class="ordered-dish-price">{% if show_unit %}<span class="muted-label">Total </span>{% endif %}{{ (item.qty * item.unit)|money }}</strong>{% endif %}
+      </div>
+      <small class="ordered-meta">Portion: {{ item.size }} · Spice: {{ item.spice }}{% if show_unit %} · {{ item.unit|money }} each{% endif %}</small>
+      {% if item.notes %}<small class="kitchen-note-pill">Note: {{ item.notes }}</small>{% endif %}
+    </div>
+  </div>
+</div>
+{% endmacro %}

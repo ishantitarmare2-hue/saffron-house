@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% from "ui.html" import alerts, icon with context %}
+{% block title %}Customer ordering · Saffron House{% endblock %}
+{% block body_class %}entry-page{% endblock %}
+{% block content %}
+<main class="entry-shell entry-shell-narrow">
+  <div class="entry-topbar">
+    <a class="back-pill" href="{{ url_for('home') }}">{{ icon('arrow-left') }}<span>Restaurant home</span></a>
+    <span class="brand-inline"><img class="brand-mark small" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt=""> Saffron House</span>
+  </div>
+
+  <header class="entry-hero compact">
+    <p class="eyebrow">Table Selection</p>
+    <h1>Choose your table</h1>
+    <p class="entry-lead">Tap the number displayed on your table to launch the digital menu. Everyone at your table shares the same live orders and bill.</p>
+  </header>
+
+  {{ alerts() }}
+
+  <form method="get" class="table-picker" aria-label="Select your dining table">
+    {% for table in tables %}
+    <button name="table" value="{{ table.id }}" class="panel table-choice">
+      <span class="table-choice-ring" aria-hidden="true">{{ '%02d'|format(table.id) }}</span>
+      <span class="table-choice-label">Table {{ '%02d'|format(table.id) }}</span>
+      <small>Tap to open menu</small>
+    </button>
+    {% endfor %}
+  </form>
+</main>
+{% endblock %}

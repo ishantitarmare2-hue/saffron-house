@@ -1,0 +1,362 @@
+{% extends "base.html" %}
+{% from "ui.html" import csrf, alerts, staff_action, ordered_item, icon with context %}
+{% block title %}{{ tab|title }} · Saffron House Operations{% endblock %}
+{% block body_class %}ops-page{% endblock %}
+{% block content %}
+{% set section_title = {'floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','password':'Change password'}[tab] %}
+<div class="ops-shell">
+  <aside class="sidebar">
+    <div class="sidebar-brand-card">
+      <a class="brand" href="/ops/floor">
+        <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
+        <span class="house-name">Saffron <em>House</em><small>{{ section_title }}</small></span>
+      </a>
+      <span class="sidebar-status"><i class="live-dot" aria-hidden="true"></i>Service Live</span>
+      <button type="button" id="staff-menu-toggle" aria-expanded="false" aria-controls="staff-nav staff-account" hidden>Menu</button>
+    </div>
+
+    <nav id="staff-nav" aria-label="Staff navigation">
+      <p class="sidebar-section-label">Workspace</p>
+      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('tables','Table QR codes','ops-tables'),('password','Change password','lock')] %}
+      <a href="/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
+        <span class="sidebar-icon-well">{{ icon(ico, 'icon sidebar-icon') }}</span>
+        <span>{{ label }}</span>
+        {% if tab==key %}<span class="nav-indicator" aria-hidden="true"></span>{% endif %}
+      </a>
+      {% endfor %}
+
+      <p class="sidebar-section-label portal">Portal</p>
+      <a href="{{ url_for('home') }}">
+        <span class="sidebar-icon-well">{{ icon('ops-home', 'icon sidebar-icon') }}</span>
+        <span>Restaurant home</span>
+      </a>
+    </nav>
+
+    <div class="sidebar-footer" id="staff-account">
+      <span class="sidebar-session-note">Staff session active</span>
+      <form action="{{ url_for('logout') }}" method="post" class="logout">
+        {{ csrf() }}
+        <button class="button sidebar-logout-btn wide">{{ icon('logout') }}<span>Sign out</span></button>
+      </form>
+    </div>
+  </aside>
+
+  <main class="ops-main">
+    <header class="ops-heading">
+      <div>
+        <p class="eyebrow">Saffron House / Operations</p>
+        <h1>{{ section_title }}</h1>
+      </div>
+      <div class="ops-heading-actions">
+        <a class="button primary" href="{{ url_for('customers') }}">{{ icon('menu') }}<span>Customer ordering</span></a>
+        {% if tab not in ('tables','password') %}
+        <span class="live-label"><i aria-hidden="true"></i> Live updates</span>
+        {% elif guest_origin %}
+        <button type="button" class="button outline" data-print>{{ icon('print') }}<span>Print cards</span></button>
+        {% endif %}
+      </div>
+    </header>
+
+    {{ alerts() }}
+
+    {% if tab == 'password' %}
+    <section class="panel password-panel">
+      <h2>Staff sign-in</h2>
+      <p>Use at least 8 characters. Other staff devices will need to sign in again.</p>
+      <form method="post" class="stack">
+        {{ csrf() }}
+        {% for field, label in [('current_password','Current password'), ('new_password','New password'), ('confirm_password','Confirm new password')] %}
+        <div class="stack password-field">
+          <label for="{{ field }}">{{ label }}</label>
+          <div class="input-with-action">
+            <input id="{{ field }}" type="password" name="{{ field }}" required
+                   {% if field == 'current_password' %}autocomplete="current-password"{% else %}autocomplete="new-password" minlength="8"{% endif %}>
+            <button type="button" class="input-action" data-toggle-password aria-controls="{{ field }}" aria-label="Show {{ label|lower }}">{{ icon('eye') }}</button>
+          </div>
+        </div>
+        {% endfor %}
+        <div class="actions">
+          <button class="button primary">Save password</button>
+          <a class="button outline" href="/ops/floor">Cancel</a>
+        </div>
+      </form>
+    </section>
+    {% elif tab == 'floor' %}
+    <div data-live class="stack ops-stack">
+      <div class="metrics">
+        <article class="panel metric-card">
+          <div class="metric-head"><p class="eyebrow">Occupied tables</p><span class="metric-icon">{{ icon('floor') }}</span></div>
+          <strong>{{ tables|selectattr('visit_id')|list|length }} <small>/ {{ tables|length }}</small></strong>
+        </article>
+        <article class="panel metric-card">
+          <div class="metric-head"><p class="eyebrow">Orders today</p><span class="metric-icon">{{ icon('order-desk') }}</span></div>
+          <strong>{{ count }}</strong>
+        </article>
+        <article class="panel metric-card">
+          <div class="metric-head"><p class="eyebrow">Sales today</p><span class="metric-icon">{{ icon('payments') }}</span></div>
+          <strong>{{ sales|money }}</strong>
+        </article>
+        <article class="panel metric-card">
+          <div class="metric-head"><p class="eyebrow">Open service calls</p><span class="metric-icon">{{ icon('service') }}</span></div>
+          <strong>{{ calls|rejectattr('arrived')|list|length }}</strong>
+        </article>
+      </div>
+
+      <div class="floor-layout">
+        <section class="panel floor-panel">
+          <div class="row">
+            <div>
+              <h2>Dining room</h2>
+              <p class="floor-sub">Live status across all {{ tables|length }} tables</p>
+            </div>
+            <div class="floor-legend" aria-label="Table legend">
+              <span class="legend-item"><i class="dot available"></i>Free</span>
+              <span class="legend-item"><i class="dot occupied"></i>Active</span>
+              <span class="legend-item"><i class="dot attention"></i>Attention</span>
+            </div>
+          </div>
+          <div class="floor-map">
+            <div class="kitchen-pass">Kitchen Pass</div>
+            {% if dispatch %}
+            <div class="dispatch-status">
+              <span class="status cooking">{{ icon('service') }} Waiter en route to T{{ '%02d'|format(dispatch.table_id) }} · <span data-elapsed="{{ dispatch.assigned }}">—</span></span>
+            </div>
+            {% endif %}
+            <div class="tables-grid{{ ' has-dispatch' if dispatch else '' }}">
+              {% for table in tables %}
+              {% set state_label = 'Needs help' if table.waiting else 'Ordering' if table.new_orders else 'Paying' if table.split else 'Cooking' if table.in_kitchen else 'Eating' if table.served_orders else 'Occupied' if table.visit_id else 'Available' %}
+              <article class="table-spot {{ 'attention' if table.waiting or table.new_orders else 'occupied' if table.visit_id else 'available' }}">
+                <div class="table-icon{{ ' dispatch-target' if dispatch and dispatch.table_id == table.id else '' }}"><span>T{{ '%02d'|format(table.id) }}</span></div>
+                <strong class="table-state">{{ state_label }}</strong>
+                <div class="table-spot-links">
+                  <a href="{{ links[table.id] }}">Guest menu</a>
+                  {% if table.visit_id %}{{ staff_action('close',table.visit_id,'Close table','text-button') }}{% endif %}
+                </div>
+              </article>
+              {% endfor %}
+            </div>
+          </div>
+        </section>
+
+        <div class="stack">
+          <section class="panel">
+            <div class="row"><h2>Service calls</h2><span class="count">{{ calls|rejectattr('arrived')|list|length }}</span></div>
+            {% if not calls %}<p class="empty-inline">No service calls right now.</p>{% endif %}
+            {% for call in calls[:8] %}
+            <div class="queue-item">
+              <div>
+                <strong>T{{ '%02d'|format(call.table_id) }} · {{ call.reason }}</strong>
+                <small>{% if call.arrived %}At table in {{ call.arrived - call.created }}s{% elif call.assigned %}On the way{% else %}<span data-elapsed="{{ call.created }}">—</span> waiting{% endif %}</small>
+              </div>
+              {% if not call.assigned %}{{ staff_action('assign',call.id,'Accept','button compact primary') }}{% elif not call.arrived %}{{ staff_action('arrive',call.id,'Mark arrived','button compact outline') }}{% endif %}
+            </div>
+            {% endfor %}
+          </section>
+
+          <section class="panel">
+            <div class="row"><h2>Payment requests</h2><span class="count">{{ payments|rejectattr('confirmed')|list|length }}</span></div>
+            {% if not payments %}<p class="empty-inline">No payment requests.</p>{% endif %}
+            {% for payment in payments %}
+            <div class="queue-item">
+              <div>
+                <strong>T{{ '%02d'|format(payment.table_id) }} · {{ payment.amount|money }}</strong>
+                <small>{{ payment.method }} · Share {{ payment.part }}/{{ payment.split }}{% if payment.payer %} · {{ payment.payer }}{% endif %}</small>
+              </div>
+              {% if payment.confirmed %}<span class="status ready">Paid</span>{% else %}{{ staff_action('confirm',payment.id,'Confirm paid','button compact primary') }}{% endif %}
+            </div>
+            {% endfor %}
+          </section>
+        </div>
+      </div>
+
+      <section class="panel">
+        <h2>Recent guest reviews</h2>
+        {% if not reviews %}<p class="empty-inline">No reviews yet.</p>{% endif %}
+        <div class="reviews-list">
+          {% for review in reviews %}
+          <div class="queue-item">
+            <div>
+              <strong>Table {{ '%02d'|format(review.table_id) }}</strong>
+              {% if review.note %}<small>“{{ review.note }}”</small>{% endif %}
+            </div>
+            <span class="review-stars" aria-label="{{ review.stars }} out of 5">{{ '★' * review.stars }}{{ '☆' * (5-review.stars) }}</span>
+          </div>
+          {% endfor %}
+        </div>
+      </section>
+    </div>
+
+    {% elif tab == 'payments' %}
+    <section class="panel" data-live aria-label="Customer payments">
+      {% if payments %}
+      <div class="payment-scroll">
+        <table class="payment-records">
+          <thead><tr><th>Customer</th><th>Table / visit</th><th>Share</th><th>Method</th><th>Amount</th><th>Status</th></tr></thead>
+          <tbody>
+            {% for payment in payments %}
+            <tr class="payment-main-row">
+              <td data-label="Customer"><strong>{{ payment.payer or 'Guest' }}</strong></td>
+              <td data-label="Table / visit">T{{ '%02d'|format(payment.table_id) }} · #{{ payment.visit_id }}</td>
+              <td data-label="Share">{{ payment.part }} of {{ payment.split }}</td>
+              <td data-label="Method">{{ payment.method }}</td>
+              <td data-label="Amount"><strong>{{ payment.amount|money }}</strong></td>
+              <td data-label="Status"><span class="status {{ 'ready' if payment.confirmed else 'new' }}">{{ 'Paid' if payment.confirmed else 'Closed · unconfirmed' if payment.closed else 'Awaiting confirmation' }}</span></td>
+            </tr>
+            <tr class="payment-detail-row">
+              <td colspan="6">
+                <div class="payment-detail-box">
+                  <div class="payment-detail-head">
+                    <h3>Table {{ '%02d'|format(payment.table_id) }} · Full order breakdown</h3>
+                    <div>
+                      {% if not payment.confirmed and not payment.closed %}
+                      <form method="post" action="{{ url_for('staff_action', action='confirm', identifier=payment.id) }}">
+                        {{ csrf() }}<input type="hidden" name="source" value="payments">
+                        <button class="button primary compact">Confirm paid · {{ payment.amount|money }}</button>
+                      </form>
+                      {% elif payment.confirmed %}
+                      <a class="button outline compact" href="{{ url_for('receipt', payment_id=payment.id, print=1) }}">{{ icon('print') }}<span>Print receipt</span></a>
+                      {% endif %}
+                    </div>
+                  </div>
+                  <div class="ordered-items-list">
+                    {% for item in bill_items.get(payment.visit_id, []) %}
+                      {{ ordered_item(item, dish_photos, show_unit=true) }}
+                    {% else %}<p>No served items recorded for this visit.</p>{% endfor %}
+                  </div>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% else %}
+      <div class="empty">
+        <span class="empty-icon">{{ icon('payments') }}</span>
+        <h2>No payments yet</h2>
+        <p>Payment requests appear here when guests choose a payment method on their bill.</p>
+      </div>
+      {% endif %}
+    </section>
+
+    {% elif tab == 'orders' %}
+    <div data-live class="orders-grid">
+      {% for status in ('New','Cooking','Ready','Served','Declined') %}
+      {% set group = orders|selectattr('status','equalto',status)|list %}
+      <section class="order-column order-col-{{ status|lower }}">
+        <div class="row column-heading">
+          <div class="row-gap"><span class="col-dot {{ status|lower }}" aria-hidden="true"></span><h2>{{ status }}</h2></div>
+          <span class="count">{{ group|length }}</span>
+        </div>
+        {% if not group %}<p class="empty-column">No {{ status|lower }} orders</p>{% endif %}
+        {% for order in group %}
+        <article class="panel ticket">
+          <div class="row ticket-head">
+            <span class="ticket-table-pill">T{{ '%02d'|format(order.table_id) }}</span>
+            <span class="muted">#{{ order.id }} · {{ order.guests }} guests</span>
+          </div>
+          <div class="ordered-items-list">
+            {% for item in order['items'] %}{{ ordered_item(item, dish_photos, show_unit=true) }}{% endfor %}
+          </div>
+          <div class="line total"><strong>Total</strong><strong>{{ order.total|money }}</strong></div>
+          {% if status=='New' %}
+          <div class="actions">
+            {{ staff_action('send',order.id,'Send to kitchen','button primary compact') }}
+            {{ staff_action('decline',order.id,'Decline','button outline compact') }}
+          </div>
+          {% endif %}
+          {% if status=='Ready' %}
+          {{ staff_action('serve',order.id,'Mark served','button primary compact wide') }}
+          {% endif %}
+        </article>
+        {% endfor %}
+      </section>
+      {% endfor %}
+    </div>
+
+    {% elif tab == 'kitchen' %}
+    <div data-live class="kitchen-grid">
+      {% for station in stations %}
+      <section class="order-column kds-column">
+        <div class="row column-heading">
+          <h2>{{ station }}</h2>
+          <span class="eyebrow">Station</span>
+        </div>
+        {% for order in orders|reverse if station in order.tickets and order.status in ('Cooking','Ready') %}
+        {% set ticket=order.tickets[station] %}
+        <article class="panel ticket kds-ticket">
+          <div class="row ticket-head">
+            <span class="ticket-table-pill">T{{ '%02d'|format(order.table_id) }}</span>
+            <span class="status {{ 'ready' if ticket.status=='Ready' else 'new' }}">{{ ticket.status }}</span>
+          </div>
+          <p class="muted kds-meta">Order #{{ order.id }} · <span data-elapsed="{{ ticket.changed }}">—</span></p>
+          <div class="ordered-items-list">
+            {% for item in order['items'] if item.station==station %}{{ ordered_item(item, dish_photos, show_total=false) }}{% endfor %}
+          </div>
+          {% if ticket.status!='Ready' %}
+          {{ staff_action('ticket',order.id,'Start prep' if ticket.status=='Queued' else 'Mark ready','button primary compact wide',station,ticket.status) }}
+          {% endif %}
+        </article>
+        {% else %}<p class="empty-column">No active tickets at {{ station }}</p>{% endfor %}
+      </section>
+      {% endfor %}
+    </div>
+
+    {% else %}
+    <details class="panel wifi-setup" id="guest-wifi" {% if not wifi %}open{% endif %}>
+      <summary>{{ 'Change guest Wi-Fi' if wifi else 'Set up guest Wi-Fi for table cards' }}</summary>
+      <form class="stack" method="post" action="{{ url_for('save_guest_wifi') }}">
+        {{ csrf() }}
+        <label>Guest network name<input name="name" value="{{ wifi.name if wifi else '' }}" maxlength="32" required></label>
+        <label>Network security<select name="security"><option value="wpa">Password protected (WPA/WPA2)</option><option value="open" {% if wifi and not wifi.password %}selected{% endif %}>Open network</option></select></label>
+        <label>Wi-Fi password<input type="password" name="password" autocomplete="off" maxlength="64"></label>
+        <button class="button primary">Save guest Wi-Fi</button>
+      </form>
+    </details>
+    {% if guest_origin %}
+    <p class="muted qr-intro">Guest menu address: <strong>{{ guest_origin }}</strong>. Print these table cards and place one at each dining table. Scan with a guest phone on the same network before service.</p>
+    <div class="qr-grid">
+      {% for table in tables %}
+      <article class="panel qr-card">
+        <div class="qr-card-head">
+          <img class="brand-mark small" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
+          <div>
+            <p class="eyebrow">Saffron House</p>
+            <h2>Table {{ '%02d'|format(table.id) }}</h2>
+          </div>
+        </div>
+        {% if wifi %}
+        <section class="card-wifi">
+          <h3>1. Join guest Wi-Fi</h3>
+          <div class="qr-frame"><img width="160" height="160" src="{{ url_for('guest_wifi_qr') }}" alt="Scan to join {{ wifi.name }}"></div>
+          <dl class="card-network-details">
+            <dt>Network name</dt><dd>{{ wifi.name }}</dd>
+            <dt>Password</dt><dd>{{ wifi.password or 'No password required' }}</dd>
+          </dl>
+        </section>
+        {% endif %}
+        <h3>{{ '2. ' if wifi else '' }}Scan to order</h3>
+        {% if links[table.id]|length <= 106 %}
+        <div class="qr-frame">
+          <img width="160" height="160" alt="Menu QR for table {{ table.id }}" src="{{ url_for('table_qr', identifier=table.id) }}">
+        </div>
+        {% else %}
+        <p class="notice">Use a shorter public URL to print this QR code.</p>
+        {% endif %}
+        {% set short_link = guest_origin ~ url_for('customers', table_id=table.id) %}
+        <p class="card-menu-link">Or type this menu link<br><a href="{{ short_link }}">{{ short_link }}</a></p>
+        <div class="actions">
+          <button type="button" class="button primary compact" data-print-card aria-label="Print card for table {{ '%02d'|format(table.id) }}">{{ icon('print') }}<span>Print card</span></button>
+          <a class="button outline compact" href="{{ links[table.id] }}">Open menu</a>
+          <button type="button" class="button outline compact" data-copy="{{ short_link }}">{{ icon('copy') }}<span>Copy link</span></button>
+        </div>
+      </article>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="notice">Connect the restaurant computer to Wi-Fi, then refresh this page to generate table cards.</p>
+    {% endif %}
+    {% endif %}
+  </main>
+</div>
+{% endblock %}
