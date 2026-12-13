@@ -1,0 +1,82 @@
+name: Sync Android release in README
+
+on:
+  release:
+    types: [published, released, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: readme-android-release
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refresh APK links, download count badge and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import base64
+          import json
+          import os
+          import re
+          import subprocess
+          from urllib.parse import quote
+
+          repo = os.environ["GITHUB_REPOSITORY"]
+
+          def api(path, body=None):
+              cmd = ["gh", "api", f"repos/{repo}/{path}"]
+              if body is not None:
+                  cmd.extend(["--method", "PUT", "--input", "-"])
+              return json.loads(subprocess.check_output(
+                  cmd, input=json.dumps(body) if body else None, text=True))
+
+          # Always resolve the current stable release, even when an older one is edited.
+          release = api("releases/latest")
+          apks = [a for a in release["assets"]
+                  if a["state"] == "uploaded" and a["name"].lower().endswith(".apk")]
+          if len(apks) != 1:
+              raise SystemExit("Expected one APK on the latest release. Keeping existing links.")
+          asset = apks[0]
+          digest = asset.get("digest") or ""
+          if not re.fullmatch(r"sha256:[a-fA-F0-9]{64}", digest):
+              raise SystemExit("APK digest unavailable. Retry after GitHub finishes processing.")
+          tag = quote(release["tag_name"], safe="")
+          name = quote(asset["name"], safe="")
+          base = f"https://github.com/{repo}/releases"
+          url = f"{base}/download/{tag}/{name}"
+          notes = f"{base}/tag/{tag}"
+          badge = f"https://img.shields.io/github/downloads/{repo}/{tag}/{name}"
+          file = api("contents/README.md")
+          original = base64.b64decode(file["content"]).decode()
+          text = original
+
+          def replace(pattern, value, expected=1):
+              global text
+              text, count = re.subn(pattern, lambda m: value, text)
+              if count != expected:
+                  raise SystemExit("Unexpected README layout. No changes written.")
+
+          replace(r'(?i)' + re.escape(base) + r'/download/[^"\s)]+\.apk', url, 2)
+          replace(re.escape(base) + r'/tag/[^"\s)]+', notes, 2)
+          replace(re.escape(f"https://img.shields.io/github/downloads/{repo}/") + r'[^?"]+', badge)
+          replace(r'APK downloads for [^"]+', f"APK downloads for {tag}")
+          replace(r'Download Saffron House \S+ for Android',
+                  f"Download Saffron House {tag.removeprefix('v')} for Android")
+          replace(r'(?m)^[0-9a-f]{64}$', digest[7:].lower())
+
+          if text == original:
+              print("README already matches the latest APK.")
+          else:
+              api("contents/README.md", {
+                  "message": "Refresh README for the latest Android release",
+                  "sha": file["sha"],
+                  "content": base64.b64encode(text.encode()).decode(),
+              })
+              print("Updated README.md")
