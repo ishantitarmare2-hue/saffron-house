@@ -12,6 +12,135 @@
     ["Jeera Rice","jeera-rice"], ["Mango Mojito","mango-mojito"],
     ["Chocolate Shake","chocolate-shake"], ["Chana Masala","chana-masala"]
   ];
+  const panel = document.querySelector("#standings");
+  const filter = panel.querySelector("#rank-game");
+  const summary = dialog.querySelector("#round-summary");
+  const sync = panel.querySelector("#rank-sync");
+  const rules = {
+    all: "Best score in each game combined · 600 points possible.",
+    pairs: "100 points for six moves. Each extra move costs 4 points, down to 10.",
+    photo: "20 points per correctly identified dish.",
+    words: "20 points per solved word. Skipped words earn zero.",
+    duel: "Beat the kitchen for 100 points. A draw or a completed two-player game earns 50. A solo loss earns zero.",
+    echo: "Clear all eight rounds for 100 points. Partial scores are rounded to the nearest point.",
+    quiz: "20 points per correct answer. Each answer updates the standings."
+  };
+  let standings = JSON.parse(panel.dataset.initial);
+  let serial = 0, current, seed, state, moves;
+  function begin(key) {
+    current = key;
+    moves = [];
+    seed = state = crypto.getRandomValues(new Uint32Array(1))[0];
+    summary.hidden = true;
+  }
+  function draw(limit) {
+    state = (Math.imul(1664525,state) + 1013904223) >>> 0;
+    return Math.floor(state * limit / 4294967296);
+  }
+  function score(values, key) {
+    if (!values) return;
+    return key === "all" ? Object.values(values).reduce((a,b) => a+b,0) : values[key];
+  }
+  function rankings(key) {
+    let last, rank;
+    return Object.entries(standings.tables)
+      .map(([table,values]) => ({table:Number(table),points:score(values,key)}))
+      .filter(r => r.points !== undefined)
+      .sort((a,b) => b.points-a.points || a.table-b.table)
+      .map((r,i) => {
+        if (r.points !== last) rank = i+1;
+        last = r.points;
+        return {...r,rank};
+      });
+  }
+  function renderRanks() {
+    const key = filter.value;
+    const rows = rankings(key);
+    const mine = rows.find(r => r.table === standings.table);
+    const list = panel.querySelector("#rank-list");
+    const format = n => n === undefined ? "—" : n + " / " + (key === "all" ? 600 : 100);
+    panel.querySelector("#rank-me").textContent = format(score(standings.personal,key));
+    panel.querySelector("#rank-team").textContent = format(mine?.points);
+    panel.querySelector("#rank-place").textContent = mine ? "#" + mine.rank : "—";
+    panel.querySelector("#rank-rule").textContent = rules[key];
+    list.replaceChildren();
+    if (!rows.length) node("li",list,"No scores yet. Be the first to play!");
+    for (const row of rows) {
+      const you = row.table === standings.table;
+      const item = node("li",list,"",you ? "mine" : "");
+      node("span",item,"#" + row.rank);
+      node("span",item,"Table " + String(row.table).padStart(2,"0") + (you ? " · You" : ""));
+      node("strong",item,row.points + " pts");
+    }
+    for (const link of document.querySelectorAll("[data-game]")) {
+      const personal = standings.personal[link.dataset.game];
+      link.querySelector(".tile-play").textContent = personal == null ? "Play ↗" : "Best " + personal + " · Play ↗";
+    }
+  }
+  let expired = false;
+  async function updateRanks(round) {
+    if (expired) return;
+    const id = ++serial;
+    let url = panel.dataset.url;
+    const options = {cache:"no-store"};
+    if (round) {
+      options.method = "POST";
+      options.body = new URLSearchParams({csrf:panel.dataset.csrf,seating:panel.dataset.seating,
+        game:round.game, seed:round.seed, moves:JSON.stringify(round.moves)});
+    } else url += "?seating=" + encodeURIComponent(panel.dataset.seating);
+    const label = summary.querySelector("span");
+    const control = summary.querySelector("button");
+    const visibleRound = () => round && round.moves === moves;
+    try {
+      const response = await fetch(url,options);
+      if (response.status === 409) {
+        expired = true;
+        standings = {tables:{},personal:{},table:standings.table};
+        renderRanks();
+        sync.textContent = "This visit ended. Reload Extras for the new table session.";
+        if (visibleRound()) label.textContent = "Visit ended. Score not saved.";
+        return;
+      }
+      if (!response.ok) throw Error();
+      const result = await response.json();
+      if (expired) return;
+      if (id === serial) {
+        standings = result;
+        renderRanks();
+        sync.textContent = "Live · Active tables only";
+      }
+      if (visibleRound()) {
+        const rank = rankings(round.game).find(r => r.table === standings.table);
+        label.textContent = result.points + " pts · Your best " + result.personal[round.game] +
+          (rank ? " · Table #" + rank.rank : "");
+        control.textContent = "View leaderboard";
+        control.onclick = () => { dialog.close(); showRanks(round.game); };
+        control.hidden = false;
+      }
+    } catch {
+      if (id === serial) sync.textContent = "Standings unavailable. Reconnecting…";
+      if (visibleRound()) {
+        label.textContent = "Score not confirmed.";
+        control.textContent = "Retry saving";
+        control.hidden = false;
+        control.onclick = () => { control.hidden = true; updateRanks(round); };
+      }
+    }
+  }
+  function showRanks(key) {
+    filter.value = key;
+    renderRanks();
+    panel.scrollIntoView({block:"start"});
+    updateRanks();
+  }
+  document.addEventListener("click",e => {
+    const link = e.target.closest("[data-ranks]");
+    if (link) { e.preventDefault(); showRanks(link.dataset.ranks); }
+  });
+  filter.onchange = () => { renderRanks(); updateRanks(); };
+  sync.textContent = "Live · Active tables only";
+  renderRanks();
+  setInterval(() => { if (!document.hidden && !dialog.open) updateRanks(); },12000);
   let start;
   const timers = new Set();
   function later(fn, ms) {
@@ -25,7 +154,7 @@
   function shuffle(values) {
     const a = [...values];
     for (let i = a.length-1; i > 0; i--) {
-      const j = Math.floor(Math.random()*(i+1));
+      const j = draw(i+1);
       [a[i],a[j]] = [a[j],a[i]];
     }
     return a;
@@ -66,12 +195,16 @@
     message.textContent = text;
     board.querySelectorAll("button").forEach(b => b.disabled = true);
     reset.hidden = true;
+    summary.hidden = false;
+    summary.querySelector("span").textContent = expired ? "Visit ended. Score not saved." : "Saving score…";
+    summary.querySelector("button").hidden = true;
+    updateRanks({game:current, seed, moves});
     action("Play again", () => start());
   }
 
   function pairs() {
     stage("pairs","Find all six matching dishes. Turn over two cards at a time.");
-    let first, locked = false, moves = 0, found = 0;
+    let first, locked = false, turns = 0, found = 0;
     const deck = shuffle(dishes).slice(0,6);
     shuffle([...deck,...deck]).forEach((dish,i) => {
       function hide() {
@@ -81,33 +214,36 @@
       }
       const card = button("", () => {
         if (locked) return;
+        moves.push(i);
         card.disabled = true;
         card.removeAttribute("aria-label");
         card.replaceChildren();
         photo(card,dish);
         if (!first) { first = {card,dish,hide}; return; }
-        moves++;
+        turns++;
         if (dish === first.dish) {
           first.card.classList.add("found");
           card.classList.add("found");
           first = null;
-          if (++found === 6) return finish("All six pairs in " + moves + " moves!");
+          if (++found === 6) return finish("All six pairs in " + turns + " moves!");
         } else {
           locked = true;
           later(() => { first.hide(); hide(); first = null; locked = false; }, 950);
         }
-        message.textContent = found + " / 6 pairs · " + moves + " moves";
+        message.textContent = found + " / 6 pairs · " + turns + (turns === 1 ? " move" : " moves");
       });
       hide();
     });
   }
 
   function duel() {
-    stage("","Choose your opponent. Get three in a row to win.");
+    stage("","Beat the kitchen for 100 pts. Draw or finish a two-player game for 50 pts.");
     reset.hidden = true;
     button("Play against the kitchen", () => play(true));
     button("Two players · Pass the phone", () => play(false));
     function play(solo) {
+      begin("duel");
+      moves.push(Number(solo));
       stage("duel",solo ? "You’re X. Choose a square." : "X goes first. Pass the phone after each turn.");
       const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
       const cells = Array(9).fill("");
@@ -119,6 +255,7 @@
       });
       function move(i) {
         if (cells[i]) return;
+        moves.push(i);
         tiles[i].textContent = cells[i] = turn;
         tiles[i].removeAttribute("aria-label");
         tiles[i].disabled = true;
@@ -155,6 +292,7 @@
       const others = shuffle(dishes.filter(d => d !== dish)).slice(0,3);
       shuffle([dish,...others]).forEach(d => {
         const option = button(d[0], () => {
+          moves.push(dishes.indexOf(d));
           image.classList.add("reveal");
           Array.from(choices.children).forEach(b => {
             b.disabled = true;
@@ -179,6 +317,7 @@
     const pads = ["#843c51","#24675c","#544889","#a54f20"].map((color,i) => {
       const pad = button(String(i+1), () => {
         if (!ready) return;
+        moves.push(i);
         if (pattern[index] !== i) {
           ready = false;
           return finish("Sequence: " + pattern.map(n => n+1).join(" · ") + ". You cleared " + (pattern.length-1) + " rounds.");
@@ -201,7 +340,7 @@
     function show() {
       next.hidden = true;
       index = 0;
-      pattern.push(Math.floor(Math.random()*4));
+      pattern.push(draw(4));
       message.textContent = "Round " + pattern.length + " / 8 · Watch…";
       pattern.forEach((n,i) => later(() => flash(n,430),300+i*700));
       later(() => { ready = true; message.textContent = "Your turn · Repeat the sequence"; },300+pattern.length*700);
@@ -228,6 +367,7 @@
         else if (used.length === word.length) message.textContent = "Try again. Undo a letter or skip this word.";
       }
       function complete(correct) {
+        moves.push(correct ? word : "");
         if (correct) score++;
         line.textContent = word;
         board.querySelectorAll("button").forEach(b => b.disabled = true);
@@ -255,7 +395,7 @@
     link.onclick = event => {
       event.preventDefault();
       dialog.querySelector("h2").textContent = link.querySelector("strong").textContent;
-      start = () => { reset.onclick = start; game(); dialog.scrollTop = 0; };
+      start = () => { reset.onclick = start; begin(link.dataset.game); game(); dialog.scrollTop = 0; };
       start();
       dialog.showModal();
     };

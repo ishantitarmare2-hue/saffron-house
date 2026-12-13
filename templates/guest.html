@@ -455,7 +455,7 @@
         <h2>Spice trivia</h2>
         <span class="status ready">{{ 'Round ' ~ (answers|length + 1) ~ ' of ' ~ rounds if question else 'Complete' }}</span>
       </div>
-      {% if answers %}
+      {% if answers and question %}
       <p>{{ 'Correct!' if answers[-1].correct else 'Last round missed.' }} · {{ answers|sum(attribute='correct') }} / {{ answers|length }} correct so far</p>
       {% endif %}
       {% if question %}
@@ -470,28 +470,17 @@
       {% else %}
       <div class="quiz-complete">
         <strong>{{ answers|sum(attribute='correct') }} / {{ rounds }} correct</strong>
-        <p>Thanks for playing! Check how your table ranks below.</p>
+        <p>{{ answers|sum(attribute='correct') * 20 }} leaderboard points · <a href="#standings" data-ranks="quiz">See table standings ↑</a></p>
       </div>
       {% endif %}
     </section>
 
-    <div class="leaderboard-grid">
-      <section class="panel">
-        <h2>Table {{ '%02d'|format(table.id) }} players</h2>
-        {% for player in scores %}
-        <div class="line"><span>{{ loop.index }}. {{ player.nickname }}</span><strong>{{ player.points }} pts</strong></div>
-        {% else %}<p>Be the first at your table to answer.</p>{% endfor %}
-      </section>
-      <section class="panel">
-        <h2>Dining room standings</h2>
-        {% for score in table_scores %}
-        <div class="line">
-          <span>{{ loop.index }}. Table {{ '%02d'|format(score.table_id) }}{% if score.table_id == table.id %} <em class="you-tag">You</em>{% endif %}</span>
-          <strong>{{ score.points }} pts</strong>
-        </div>
-        {% else %}<p>Scores appear as tables join the quiz.</p>{% endfor %}
-      </section>
-    </div>
+    <section class="panel">
+      <div class="row"><h2>Spice Trivia players</h2><a href="#standings" data-ranks="quiz">Table ranks ↑</a></div>
+      {% for player in scores %}
+      <div class="line"><span>{{ loop.index }}. {{ player.nickname }}</span><strong>{{ player.points }} / {{ rounds }} correct</strong></div>
+      {% else %}<p>Be the first at your table to answer.</p>{% endfor %}
+    </section>
   </div>
   {% endif %}
 </main>

@@ -183,6 +183,87 @@ QUIZ = (
     ("Which spice is made from the inner bark of a tree?", ("Cinnamon", "Fenugreek", "Coriander"), 0),
 )
 
+GAME_NAMES = {"pairs": "Menu Match", "duel": "Tic-Tac-Toe", "photo": "Guess the Dish",
+              "echo": "Kitchen Echo", "words": "Word Scramble", "quiz": "Spice Trivia"}
+
+
+def game_points(game, seed, moves):
+    """Replay the round using the same seeded shuffle as games.js. Never accept a points field."""
+    if type(seed) is not int or not 0 <= seed < 2**32 or not isinstance(moves, list):
+        abort(400)
+
+    def draw(limit):
+        nonlocal seed
+        seed = (1664525 * seed + 1013904223) % (2**32)
+        return seed * limit // (2**32)
+
+    def shuffled(values):
+        result = list(values)
+        for i in range(len(result) - 1, 0, -1):
+            j = draw(i + 1)
+            result[i], result[j] = result[j], result[i]
+        return result
+
+    if game == "words" and len(moves) == 5:
+        words = shuffled(["PANEER", "SAMOSA", "JALEBI", "BIRYANI", "KULFI", "LASSI", "NAAN", "MASALA"])
+        if any(answer not in ("", word) for answer, word in zip(moves, words)):
+            abort(400)
+        return 20 * sum(bool(answer) for answer in moves)
+    if not all(type(n) is int for n in moves):
+        abort(400)
+    if game == "photo" and len(moves) == 5 and all(0 <= n < 9 for n in moves):
+        return 20 * sum(x == y for x, y in zip(moves, shuffled(range(9))))
+    if game == "pairs" and len(moves) % 2 == 0:
+        deck = shuffled(shuffled(range(9))[:6] * 2)
+        found = set()
+        for a, b in zip(moves[::2], moves[1::2]):
+            if not (0 <= a < 12 and 0 <= b < 12) or a == b or found.intersection((a, b)):
+                abort(400)
+            if deck[a] == deck[b]:
+                found.update((a, b))
+        if len(found) == 12:
+            return max(10, 100 - 4 * (len(moves) // 2 - 6))
+    if game == "echo" and all(0 <= n < 4 for n in moves):
+        pattern = []
+        pos = 0
+        for level in range(8):
+            pattern.append(draw(4))
+            for expected in pattern:
+                if pos >= len(moves):
+                    abort(400)
+                pos += 1
+                if moves[pos-1] != expected:
+                    if pos != len(moves):
+                        abort(400)
+                    return (level * 100 + 4) // 8
+        if pos == len(moves):
+            return 100
+    if game == "duel" and 6 <= len(moves) <= 10 and moves[0] in (0, 1):
+        solo, cells = moves[0], [0]*9
+        lines = ((0,1,2),(3,4,5),(6,7,8),(0,3,6),(1,4,7),(2,5,8),(0,4,8),(2,4,6))
+
+        def kitchen():
+            for mark in (2, 1):
+                for line in lines:
+                    values = [cells[j] for j in line]
+                    if values.count(mark) == 2 and 0 in values:
+                        return line[values.index(0)]
+            return next(j for j in [4, *shuffled([0,2,6,8]), 1,3,5,7] if not cells[j])
+
+        for i, square in enumerate(moves[1:], 1):
+            if not 0 <= square < 9 or cells[square] or (solo and i % 2 == 0 and square != kitchen()):
+                abort(400)
+            mark = 1 if i % 2 else 2
+            cells[square] = mark
+            if any(all(cells[n] == mark for n in line) for line in lines):
+                if i != len(moves)-1:
+                    abort(400)
+                return (100 if mark == 1 else 0) if solo else 50
+        if all(cells):
+            return 50
+    abort(400, "Incomplete game.")
+
+
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS staff_resets(
     digest TEXT PRIMARY KEY, requested BIGINT NOT NULL, recipient_hash TEXT NOT NULL);
@@ -209,6 +290,10 @@ CREATE TABLE IF NOT EXISTS tips(visit_id INTEGER PRIMARY KEY REFERENCES visits(i
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS order_members(order_id INTEGER PRIMARY KEY REFERENCES orders(id),
     member_id TEXT NOT NULL REFERENCES members(id), awarded INTEGER NOT NULL DEFAULT 0, redeemed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS game_bests(
+    visit_id INTEGER NOT NULL REFERENCES visits(id), member_id TEXT NOT NULL REFERENCES members(id),
+    game TEXT NOT NULL, points INTEGER NOT NULL CHECK(points BETWEEN 0 AND 100),
+    PRIMARY KEY(visit_id,member_id,game));
 CREATE TABLE IF NOT EXISTS quiz_answers(visit_id INTEGER NOT NULL REFERENCES visits(id), member_id TEXT NOT NULL REFERENCES members(id),
     round INTEGER NOT NULL, nickname TEXT NOT NULL, correct INTEGER NOT NULL, PRIMARY KEY(visit_id,member_id,round));
 CREATE TABLE IF NOT EXISTS reviews(visit_id INTEGER PRIMARY KEY REFERENCES visits(id),
@@ -548,6 +633,49 @@ def create_app(database=None, announce=False):
         session["member"] = identity
         return redirect(url_for("login"))
 
+    def standings(table, member):
+        rows = all_rows("""
+            SELECT v.table_id, s.member_id, s.game, s.points FROM game_bests s
+            JOIN visits v ON s.visit_id=v.id WHERE v.closed IS NULL
+            UNION ALL
+            SELECT v.table_id, q.member_id, 'quiz', SUM(q.correct)*20 FROM quiz_answers q
+            JOIN visits v ON q.visit_id=v.id WHERE v.closed IS NULL GROUP BY v.table_id,q.member_id
+        """)
+        tables, personal = {}, {}
+        for row in rows:
+            team = tables.setdefault(row["table_id"], {})
+            key, points = row["game"], row["points"]
+            team[key] = max(team.get(key, 0), points)
+            if row["table_id"] == table["id"] and row["member_id"] == member:
+                personal[key] = points
+        return dict(tables=tables, personal=personal, table=table["id"])
+
+    @app.route("/t/<token>/games/standings", methods=["GET", "POST"])
+    def game_standings(token):
+        table = table_by_token(token)
+        member = member_id()
+        if request.method == "GET":
+            if request.args.get("seating") != seating_key(table):
+                abort(409)
+            return standings(table, member)
+        game = request.form.get("game", "")
+        if game not in GAME_NAMES or game == "quiz":
+            abort(400)
+        try:
+            moves = loads(request.form.get("moves", ""))
+        except (ValueError, RecursionError):
+            abort(400)
+        points = game_points(game, integer(request.form.get("seed"), 0, 2**32-1), moves)
+        with write() as conn:
+            if request.form.get("seating") != seating_key(table):
+                abort(409)
+            visit = visit_for(table, create=True)
+            ensure_member(conn, member)
+            conn.execute("""INSERT INTO game_bests(visit_id,member_id,game,points) VALUES(?,?,?,?)
+                ON CONFLICT(visit_id,member_id,game) DO UPDATE SET points=excluded.points
+                WHERE excluded.points > game_bests.points""", (visit["id"], member, game, points))
+            return dict(standings(table, member), points=points)
+
     @app.get("/t/<token>")
     def guest(token):
         table = table_by_token(token)
@@ -574,8 +702,6 @@ def create_app(database=None, announce=False):
                            (visit["id"], member)) if visit else []
         scores = all_rows("""SELECT MIN(nickname) AS nickname,SUM(correct) AS points FROM quiz_answers WHERE visit_id=?
             GROUP BY member_id ORDER BY points DESC,nickname""", (visit["id"],)) if visit else []
-        table_scores = all_rows("""SELECT v.table_id,SUM(q.correct) AS points FROM quiz_answers q
-            JOIN visits v ON v.id=q.visit_id WHERE v.closed IS NULL GROUP BY v.table_id ORDER BY points DESC,v.table_id""")
         question = QUIZ[len(answers)] if len(answers) < len(QUIZ) else None
         return render_template(
             "guest.html", table=table, token=token, seating=seating, menu_sections=MENU_SECTIONS, dish_photos=DISH_PHOTOS,
@@ -584,7 +710,8 @@ def create_app(database=None, announce=False):
             wifi=guest_wifi() if tab == "service" else None,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
             tip_amount=(total * tip + 50) // 100, balance=balance, earned=earned, reward_cost=REWARD_COST,
-            answers=answers, question=question, rounds=len(QUIZ), scores=scores, table_scores=table_scores,
+            answers=answers, question=question, rounds=len(QUIZ), scores=scores, game_names=GAME_NAMES,
+            rankings=standings(table, member) if tab == "extras" else None,
         )
 
     @app.post("/t/<token>/<action>")

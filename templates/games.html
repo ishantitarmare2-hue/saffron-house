@@ -1,7 +1,7 @@
 <section class="arcade" aria-labelledby="arcade-title">
   <div class="arcade-title">
     <div><p class="eyebrow">While you wait</p><h1 id="arcade-title">Table games</h1></div>
-    <a href="#rewards">Rewards · {{ balance }} pts ↓</a>
+    <div class="score-links"><a href="#standings" data-ranks="all">Leaderboard ↓</a><a href="#rewards">Rewards · {{ balance }} pts ↓</a></div>
   </div>
   <div class="arcade-list">
     {% for key, title, label, art in [
@@ -31,12 +31,38 @@
     </a>
     {% endfor %}
   </div>
-  <p class="arcade-note">Only Spice Trivia counts toward the table leaderboard. Games don’t affect your bill or rewards.</p>
+  <p class="arcade-note">Play to improve your table’s rank. Scores don’t affect your bill or rewards.</p>
+  <section id="standings" aria-labelledby="standings-title"
+           data-url="{{ url_for('game_standings',token=token) }}" data-seating="{{ seating }}"
+           data-csrf="{{ csrf_token() }}" data-initial='{{ rankings|tojson }}'>
+    <div class="rank-top">
+      <div><p class="eyebrow">Dining room · Table {{ '%02d'|format(table.id) }}</p>
+      <h2 id="standings-title">Leaderboard</h2></div>
+      <select id="rank-game" aria-label="Show rankings for">
+        <option value="all">Overall</option>
+        {% for key,name in game_names.items() %}<option value="{{ key }}">{{ name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="rank-stats">
+      <div>Your best<strong id="rank-me">—</strong></div>
+      <div>Table score<strong id="rank-team">—</strong></div>
+      <div>Table rank<strong id="rank-place">—</strong></div>
+    </div>
+    <p id="rank-rule"></p>
+    <ol id="rank-list"></ol>
+    <p id="rank-sync" role="status"></p>
+    <details><summary>How scores work</summary>
+      Each game is worth up to 100 points. Your best is for this device during this visit.
+      Your table keeps its highest score from any player in each game. Overall adds those six best scores.
+      Tied tables share a rank. Closing a table clears it from the live standings.
+    </details>
+  </section>
 </section>
 <dialog id="arcade-game" aria-labelledby="game-title">
   <header><h2 id="game-title"></h2><button type="button" id="game-close">Close</button></header>
   <div class="game-body">
     <p role="status" id="game-message"></p>
+    <div id="round-summary" hidden><span role="status"></span><button type="button">View leaderboard</button></div>
     <div id="game-board"></div>
     <div class="game-bar"><button class="button outline" id="game-reset" type="button">Restart</button>
       <button class="button primary" id="game-next" type="button" hidden></button>
