@@ -92,3 +92,19 @@
 #round-summary {background:#faebca;color:#542633;padding:12px;border-radius:10px;font-size:.88rem;font-weight:600;margin-bottom:10px}
 #round-summary button {background:none;color:inherit;text-decoration:underline;border:0;padding:6px 0;font-weight:700}
 @media(max-width:600px){#standings{scroll-margin-top:84px}.rank-top select{width:100% !important}.score-links a{display:inline-block}}
+.game-offer {background:#f6e4bf;color:#582a32;font-size:.92rem;border-radius:10px;padding:12px 14px;margin-bottom:14px}
+#rewards {scroll-margin-top:145px}
+#rewards .reward-meta {font-weight:600;color:#ffdfaa;margin:18px 0 10px}
+.reward-gains {text-align:right;font-size:.86rem;color:#fff0cc;line-height:1.65}
+.reward-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.reward-choice {display:grid;grid-template-columns:72px minmax(0,1fr);align-items:center;gap:12px;background:#fffaf0;border-radius:13px;padding:12px;color:#512231}
+.reward-choice img {border-radius:9px;width:72px;height:72px;object-fit:cover}
+.reward-choice h3 {font:400 1.4rem/1.1 var(--display);margin-bottom:6px;color:#512231}
+.reward-choice small {font-size:.8rem;color:#705a51}
+.reward-choice button {grid-column:1/-1;border:0;background:#552336;color:white;min-height:44px;border-radius:9px;padding:8px;font-weight:700}
+.reward-choice button:disabled {background:#eee4d2;color:#655044;opacity:1}
+#rewards .loyalty-copy {margin-top:12px;line-height:1.55}
+#round-rewards {padding:9px 12px;border-radius:8px;background:#552336;color:white}
+#round-summary span {width:100%;line-height:1.5}
+#round-summary button {min-height:42px}
+@media(max-width:700px){.reward-grid{grid-template-columns:1fr}#rewards{scroll-margin-top:86px}.reward-gains{font-size:.77rem}}

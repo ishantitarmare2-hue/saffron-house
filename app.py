@@ -165,15 +165,18 @@ for category in ("Starters", "Mains", "Breads", "Drinks", "Desserts & Ice Cream"
             MENU_SECTIONS.setdefault(section, {})[dish_id] = dish
 
 DISH_PHOTOS = {dish[0]: dish[7] for dish in MENU.values()}
-for lassi_variant in ("Mango Lassi (meal deal)", "Mango Lassi (reward)"):
-    DISH_PHOTOS[lassi_variant] = DISH_PHOTOS["Mango Lassi"]
+DISH_PHOTOS["Mango Lassi (meal deal)"] = DISH_PHOTOS["Mango Lassi"]
+REWARDS = {8: 100, 24: 150, 9: 200, 5: 200}
+for reward_id in REWARDS:
+    DISH_PHOTOS[MENU[reward_id][0] + " (reward)"] = MENU[reward_id][7]
 
 STATIONS = ("Tandoor", "Curry", "Drinks", "Snacks")
 METHODS = ("Cash", "UPI", "Bank transfer", "Card", "Apple Pay", "Google Pay")
 REASONS = ("Call waiter", "Water", "Napkins", "Bill")
 ETA = 12 * 60
 DEAL_PRICE = 99
-REWARD_COST = 200
+GAME_BONUS = 20
+WIN_SCORE = 60
 TIPS = (0, 5, 10, 15)
 QUIZ = (
     ("Which spice gives many curries their golden color?", ("Cumin", "Turmeric", "Cardamom"), 1),
@@ -290,6 +293,10 @@ CREATE TABLE IF NOT EXISTS tips(visit_id INTEGER PRIMARY KEY REFERENCES visits(i
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS order_members(order_id INTEGER PRIMARY KEY REFERENCES orders(id),
     member_id TEXT NOT NULL REFERENCES members(id), awarded INTEGER NOT NULL DEFAULT 0, redeemed INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS game_rewards(
+    visit_id INTEGER NOT NULL REFERENCES visits(id), member_id TEXT NOT NULL REFERENCES members(id),
+    game TEXT NOT NULL, bonus INTEGER NOT NULL CHECK(bonus>0),
+    PRIMARY KEY(visit_id,member_id,game));
 CREATE TABLE IF NOT EXISTS game_bests(
     visit_id INTEGER NOT NULL REFERENCES visits(id), member_id TEXT NOT NULL REFERENCES members(id),
     game TEXT NOT NULL, points INTEGER NOT NULL CHECK(points BETWEEN 0 AND 100),
@@ -633,6 +640,24 @@ def create_app(database=None, announce=False):
         session["member"] = identity
         return redirect(url_for("login"))
 
+    def credit_win(conn, visit_id, member, game, score):
+        if score < WIN_SCORE:
+            return 0
+        granted = conn.execute("""INSERT INTO game_rewards(visit_id,member_id,game,bonus)
+            VALUES(?,?,?,?) ON CONFLICT DO NOTHING""", (visit_id, member, game, GAME_BONUS))
+        if granted.rowcount != 1:
+            return 0
+        conn.execute("UPDATE members SET balance=balance+? WHERE id=?", (GAME_BONUS, member))
+        return GAME_BONUS
+
+    def wallet(table, member):
+        rows = all_rows("""SELECT m.balance, r.game, r.bonus FROM members m
+            LEFT JOIN visits v ON v.table_id=? AND v.closed IS NULL
+            LEFT JOIN game_rewards r ON r.visit_id=v.id AND r.member_id=m.id
+            WHERE m.id=?""", (table["id"], member))
+        return dict(balance=rows[0]["balance"] if rows else 0,
+                    wins={r["game"]:r["bonus"] for r in rows if r["game"]})
+
     def standings(table, member):
         rows = all_rows("""
             SELECT v.table_id, s.member_id, s.game, s.points FROM game_bests s
@@ -648,7 +673,7 @@ def create_app(database=None, announce=False):
             team[key] = max(team.get(key, 0), points)
             if row["table_id"] == table["id"] and row["member_id"] == member:
                 personal[key] = points
-        return dict(tables=tables, personal=personal, table=table["id"])
+        return dict(tables=tables, personal=personal, table=table["id"], **wallet(table, member))
 
     @app.route("/t/<token>/games/standings", methods=["GET", "POST"])
     def game_standings(token):
@@ -674,7 +699,8 @@ def create_app(database=None, announce=False):
             conn.execute("""INSERT INTO game_bests(visit_id,member_id,game,points) VALUES(?,?,?,?)
                 ON CONFLICT(visit_id,member_id,game) DO UPDATE SET points=excluded.points
                 WHERE excluded.points > game_bests.points""", (visit["id"], member, game, points))
-            return dict(standings(table, member), points=points)
+            bonus = credit_win(conn, visit["id"], member, game, points)
+            return dict(standings(table, member), points=points, bonus=bonus)
 
     @app.get("/t/<token>")
     def guest(token):
@@ -694,8 +720,7 @@ def create_app(database=None, announce=False):
         tip = one("SELECT percent FROM tips WHERE visit_id=?", (visit["id"],)) if visit else None
         tip = tip["percent"] if tip else 0
         member = member_id()
-        rewards = one("SELECT balance FROM members WHERE id=?", (member,))
-        balance = rewards["balance"] if rewards else 0
+        rankings = standings(table, member) if tab == "extras" else None
         earned = one("""SELECT SUM(om.awarded) AS points FROM order_members om JOIN orders o ON o.id=om.order_id
                         WHERE om.member_id=? AND o.visit_id=?""", (member, visit["id"] if visit else 0))["points"] or 0
         answers = all_rows("SELECT * FROM quiz_answers WHERE visit_id=? AND member_id=? ORDER BY round",
@@ -709,9 +734,11 @@ def create_app(database=None, announce=False):
             calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
             wifi=guest_wifi() if tab == "service" else None,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
-            tip_amount=(total * tip + 50) // 100, balance=balance, earned=earned, reward_cost=REWARD_COST,
+            tip_amount=(total * tip + 50) // 100, earned=earned,
+            rewards=REWARDS, reward_menu=MENU, game_bonus=GAME_BONUS, win_score=WIN_SCORE,
+            balance=rankings["balance"] if rankings else 0,
             answers=answers, question=question, rounds=len(QUIZ), scores=scores, game_names=GAME_NAMES,
-            rankings=standings(table, member) if tab == "extras" else None,
+            rankings=rankings,
         )
 
     @app.post("/t/<token>/<action>")
@@ -780,6 +807,8 @@ def create_app(database=None, announce=False):
                 total = sum(order["total"] for order in orders if order["status"] == "Served")
                 if not any(order["status"] == "Served" for order in orders) or any(order["status"] not in ("Served", "Declined") for order in orders):
                     abort(409, "Payment opens once all orders have been served.")
+                if not total:
+                    abort(409, "No payment is needed for complimentary items.")
                 split = integer(request.form.get("split"), 1, 3)
                 part = integer(request.form.get("part", 1), 1, split)
                 method = request.form.get("method")
@@ -812,23 +841,33 @@ def create_app(database=None, announce=False):
                     correct = answer == QUIZ[round_number][2]
                     conn.execute("INSERT INTO quiz_answers VALUES(?,?,?,?,?)", (visit_id, member, round_number, nickname, int(correct)))
                     flash("Correct!" if correct else f"The answer was {QUIZ[round_number][1][QUIZ[round_number][2]]}.")
+                    if round_number + 1 == len(QUIZ):
+                        total_right = one("""SELECT SUM(correct) AS n FROM quiz_answers
+                            WHERE visit_id=? AND member_id=?""", (visit_id, member))["n"]
+                        if credit_win(conn, visit_id, member, "quiz", total_right * 20):
+                            flash(f"Spice Trivia won! +{GAME_BONUS} reward points.")
             elif action == "redeem":
                 member = member_id()
                 request_id = request.form.get("request_id", "")
                 if not 16 <= len(request_id) <= 64:
                     abort(400)
                 if one("SELECT 1 FROM orders WHERE request_id=?", (request_id,)):
-                    return redirect(url_for("guest", token=token, view=tab))
+                    return redirect(url_for("guest", token=token, view="orders"))
+                reward_id = integer(request.form.get("reward", "5"), 1, max(MENU))
+                if reward_id not in REWARDS:
+                    abort(400, "Choose a reward from the list.")
+                dish, cost = MENU[reward_id], REWARDS[reward_id]
                 if visit["split"] or not conn.execute("UPDATE members SET balance=balance-? WHERE id=? AND balance>=?",
-                                                      (REWARD_COST, member, REWARD_COST)).rowcount:
+                                                      (cost, member, cost)).rowcount:
                     abort(409, "This reward is unavailable.")
                 order_id = conn.execute("INSERT INTO orders(visit_id,guests,created,request_id) VALUES(?,1,?,?) RETURNING id",
                                         (visit_id, stamp, request_id)).fetchone()["id"]
                 conn.execute("INSERT INTO items(order_id,dish,size,spice,notes,qty,unit,station) VALUES(?,?,?,?,?,1,0,?)",
-                             (order_id, "Mango Lassi (reward)", "Regular", "Mild", "", "Drinks"))
+                             (order_id, dish[0] + " (reward)", "Regular", dish[5], "", dish[6]))
                 conn.execute("INSERT INTO order_members(order_id,member_id,redeemed) VALUES(?,?,?)",
-                             (order_id, member, REWARD_COST))
-                flash("Reward ordered. The team will confirm it shortly.")
+                             (order_id, member, cost))
+                flash(f"{dish[0]} requested for {cost} points. Waiting for staff confirmation.")
+                tab = "orders"
             else:
                 stars = integer(request.form.get("stars"), 1, 5)
                 note = request.form.get("note", "").strip()
@@ -1010,6 +1049,12 @@ def create_app(database=None, announce=False):
             elif action == "close":
                 closed = conn.execute("UPDATE visits SET closed=? WHERE id=? AND closed IS NULL", (stamp, identifier))
                 if closed.rowcount:
+                    pending = all_rows("""SELECT om.member_id, om.redeemed, o.id FROM order_members om
+                        JOIN orders o ON o.id=om.order_id WHERE o.visit_id=? AND om.redeemed>0
+                        AND o.status NOT IN ('Served','Declined')""", (identifier,))
+                    for item in pending:
+                        conn.execute("UPDATE members SET balance=balance+? WHERE id=?", (item["redeemed"], item["member_id"]))
+                        conn.execute("UPDATE orders SET status='Declined' WHERE id=?", (item["id"],))
                     flash("Table closed and ready for the next guests.")
             else:
                 abort(404)

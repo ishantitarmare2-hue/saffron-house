@@ -372,7 +372,9 @@
       {% endif %}
     </section>
 
-    {% if can_pay %}
+    {% if can_pay and total == 0 %}
+    <p class="notice">Your rewards cover every item. No payment is needed.</p>
+    {% elif can_pay %}
     <section class="panel">
       <h2>Pay at table</h2>
       {% if payments %}
@@ -428,26 +430,35 @@
   {% if tab == 'extras' %}
   {% include 'games.html' %}
   <div class="stack" data-live>
-    <section id="rewards" class="panel loyalty-card">
+    <section id="rewards" class="panel loyalty-card" data-balance="{{ balance }}">
       <div class="row">
-        <div>
-          <p class="eyebrow">Saffron Rewards</p>
-          <h2>{{ balance }} pts</h2>
+        <div><p class="eyebrow">Saffron Rewards</p>
+          <h2><span data-wallet>{{ balance }}</span> pts</h2>
         </div>
-        {% if earned %}<span class="status ready">+{{ earned }} this visit</span>{% endif %}
+        <span class="reward-gains">This visit<br>Games +<span data-game-earned>{{ rankings.wins.values()|sum }}</span> · Food +{{ earned or 0 }}</span>
       </div>
-      <progress class="reward-progress" value="{{ balance if balance < reward_cost else reward_cost }}" max="{{ reward_cost }}" aria-label="Progress toward a free mango lassi"></progress>
-      <div class="row reward-meta">
-        <small>{{ balance if balance < reward_cost else reward_cost }} / {{ reward_cost }} pts</small>
-        <small>Free Mango Lassi</small>
+      <p class="loyalty-copy">Earn {{ game_bonus }} points for your first win in each game this visit, up to {{ game_bonus * game_names|length }} points. Served food earns 1 point per ₹10. Keep using this browser or app to carry your balance forward.</p>
+      <progress class="reward-progress" value="{{ [balance, rewards.values()|max]|min }}" max="{{ rewards.values()|max }}" aria-label="Progress toward unlocking all rewards"></progress>
+      <div class="reward-meta">Choose a free item · Regular portion</div>
+      <div class="reward-grid">
+        {% for key,cost in rewards.items() %}
+        {% set dish = reward_menu[key] %}
+        <form class="reward-choice" method="post" action="{{ url_for('guest_action',token=token,action='redeem') }}" data-cost="{{ cost }}">
+          {{ csrf() }}
+          <input type="hidden" name="visit" value="{{ visit_key }}">
+          <input type="hidden" name="request_id" value="{{ request_id }}-{{ key }}">
+          <input type="hidden" name="reward" value="{{ key }}">
+          <img width="72" height="72" src="{{ url_for('static',filename='dishes/' ~ dish[7] ~ '.webp') }}" alt="">
+          <div><h3>{{ dish[0] }}</h3><small>{{ cost }} pts · Contains {{ dish[4]|lower }}</small></div>
+          {% if visit and visit.split %}
+          <button type="button" disabled>Payment started</button>
+          {% else %}
+          <button type="submit" aria-label="Redeem {{ dish[0] }} for {{ cost }} points" {% if balance < cost %}disabled{% endif %}>{{ 'Need ' ~ (cost - balance) ~ ' more pts' if balance < cost else 'Redeem · ' ~ cost ~ ' pts' }}</button>
+          {% endif %}
+        </form>
+        {% endfor %}
       </div>
-      <p class="loyalty-copy">Earn 1 point for every {{ 10|money }} of served food. Redeem {{ reward_cost }} points anytime before payment starts.</p>
-      {% if balance >= reward_cost and (not visit or not visit.split) %}
-      <form class="extra-action" method="post" action="{{ url_for('guest_action',token=token,action='redeem') }}">
-        {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}"><input type="hidden" name="request_id" value="{{ request_id }}">
-        <button class="button primary">Redeem Mango Lassi</button>
-      </form>
-      {% endif %}
+      <p class="loyalty-copy">Redeem before payment starts. Staff confirm each reward. If it’s declined, your points are returned.</p>
     </section>
 
     <section class="panel" id="spice-trivia">
@@ -455,6 +466,7 @@
         <h2>Spice trivia</h2>
         <span class="status ready">{{ 'Round ' ~ (answers|length + 1) ~ ' of ' ~ rounds if question else 'Complete' }}</span>
       </div>
+      <p>Finish with at least 3 correct answers to win {{ game_bonus }} reward points.</p>
       {% if answers and question %}
       <p>{{ 'Correct!' if answers[-1].correct else 'Last round missed.' }} · {{ answers|sum(attribute='correct') }} / {{ answers|length }} correct so far</p>
       {% endif %}
@@ -469,6 +481,7 @@
       </form>
       {% else %}
       <div class="quiz-complete">
+        {% if 'quiz' in rankings.wins %}<p>+{{ rankings.wins.quiz }} reward points earned · <a href="#rewards">View rewards</a></p>{% endif %}
         <strong>{{ answers|sum(attribute='correct') }} / {{ rounds }} correct</strong>
         <p>{{ answers|sum(attribute='correct') * 20 }} leaderboard points · <a href="#standings" data-ranks="quiz">See table standings ↑</a></p>
       </div>

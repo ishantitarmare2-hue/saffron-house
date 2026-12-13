@@ -15,6 +15,26 @@
   const panel = document.querySelector("#standings");
   const filter = panel.querySelector("#rank-game");
   const summary = dialog.querySelector("#round-summary");
+  const rewardLink = dialog.querySelector("#round-rewards");
+  rewardLink.onclick = e => {
+    e.preventDefault();
+    dialog.close();
+    document.querySelector("#rewards").scrollIntoView({block:"start"});
+  };
+  function displayWallet(wallet) {
+    if (!wallet.wins) return;
+    document.querySelectorAll("[data-wallet]").forEach(el => el.textContent = wallet.balance);
+    document.querySelector("[data-game-earned]").textContent = Object.values(wallet.wins).reduce((a,b) => a+b,0);
+    const progress = document.querySelector("#rewards progress");
+    progress.value = Math.min(wallet.balance,progress.max);
+    for (const form of document.querySelectorAll(".reward-choice")) {
+      const button = form.querySelector('button[type="submit"]');
+      if (!button) continue;
+      const cost = Number(form.dataset.cost);
+      button.disabled = wallet.balance < cost;
+      button.textContent = button.disabled ? "Need " + (cost-wallet.balance) + " more pts" : "Redeem · " + cost + " pts";
+    }
+  }
   const sync = panel.querySelector("#rank-sync");
   const rules = {
     all: "Best score in each game combined · 600 points possible.",
@@ -54,6 +74,7 @@
       });
   }
   function renderRanks() {
+    displayWallet(standings);
     const key = filter.value;
     const rows = rankings(key);
     const mine = rows.find(r => r.table === standings.table);
@@ -74,7 +95,9 @@
     }
     for (const link of document.querySelectorAll("[data-game]")) {
       const personal = standings.personal[link.dataset.game];
-      link.querySelector(".tile-play").textContent = personal == null ? "Play ↗" : "Best " + personal + " · Play ↗";
+      const won = standings.wins?.[link.dataset.game];
+      link.querySelector(".tile-play").textContent = personal == null ? "Play ↗" :
+        "Best " + personal + (won ? " · +" + won + " earned ✓" : " · Play ↗");
     }
   }
   let expired = false;
@@ -113,6 +136,12 @@
         const rank = rankings(round.game).find(r => r.table === standings.table);
         label.textContent = result.points + " pts · Your best " + result.personal[round.game] +
           (rank ? " · Table #" + rank.rank : "");
+        const reward = result.bonus ? "+" + result.bonus + " reward points!" :
+          result.wins[round.game] ? "Reward already earned this visit." :
+          round.game === "duel" ? "Beat the kitchen to win points." :
+          "Reach " + panel.dataset.threshold + " to win points.";
+        label.textContent += " · " + reward + " Balance: " + result.balance + " pts";
+        rewardLink.hidden = false;
         control.textContent = "View leaderboard";
         control.onclick = () => { dialog.close(); showRanks(round.game); };
         control.hidden = false;
@@ -195,6 +224,7 @@
     message.textContent = text;
     board.querySelectorAll("button").forEach(b => b.disabled = true);
     reset.hidden = true;
+    rewardLink.hidden = true;
     summary.hidden = false;
     summary.querySelector("span").textContent = expired ? "Visit ended. Score not saved." : "Saving score…";
     summary.querySelector("button").hidden = true;

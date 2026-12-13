@@ -1,8 +1,9 @@
 <section class="arcade" aria-labelledby="arcade-title">
   <div class="arcade-title">
     <div><p class="eyebrow">While you wait</p><h1 id="arcade-title">Table games</h1></div>
-    <div class="score-links"><a href="#standings" data-ranks="all">Leaderboard ↓</a><a href="#rewards">Rewards · {{ balance }} pts ↓</a></div>
+    <div class="score-links"><a href="#standings" data-ranks="all">Leaderboard ↓</a><a href="#rewards">Rewards · <span data-wallet>{{ balance }}</span> pts ↓</a></div>
   </div>
+  <p class="game-offer">Win <strong>+{{ game_bonus }} reward points</strong> per game · {{ game_bonus * game_names|length }} available per visit</p>
   <div class="arcade-list">
     {% for key, title, label, art in [
       ('pairs','Menu Match','Find six pairs','pairs'),
@@ -31,9 +32,9 @@
     </a>
     {% endfor %}
   </div>
-  <p class="arcade-note">Play to improve your table’s rank. Scores don’t affect your bill or rewards.</p>
+  <p class="arcade-note">Score {{ win_score }} or more in a game to win. For Tic-Tac-Toe, beat the kitchen. Finish all five questions in Spice Trivia. Replays can improve your rank, but each game pays once per player per visit.</p>
   <section id="standings" aria-labelledby="standings-title"
-           data-url="{{ url_for('game_standings',token=token) }}" data-seating="{{ seating }}"
+           data-threshold="{{ win_score }}" data-url="{{ url_for('game_standings',token=token) }}" data-seating="{{ seating }}"
            data-csrf="{{ csrf_token() }}" data-initial='{{ rankings|tojson }}'>
     <div class="rank-top">
       <div><p class="eyebrow">Dining room · Table {{ '%02d'|format(table.id) }}</p>
@@ -62,7 +63,7 @@
   <header><h2 id="game-title"></h2><button type="button" id="game-close">Close</button></header>
   <div class="game-body">
     <p role="status" id="game-message"></p>
-    <div id="round-summary" hidden><span role="status"></span><button type="button">View leaderboard</button></div>
+    <div id="round-summary" hidden><span role="status"></span><button type="button">View leaderboard</button><a href="#rewards" id="round-rewards" hidden>View rewards ↓</a></div>
     <div id="game-board"></div>
     <div class="game-bar"><button class="button outline" id="game-reset" type="button">Restart</button>
       <button class="button primary" id="game-next" type="button" hidden></button>
