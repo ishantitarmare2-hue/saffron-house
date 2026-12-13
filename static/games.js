@@ -1,0 +1,266 @@
+"use strict";
+(() => {
+  const dialog = document.querySelector("#arcade-game");
+  if (!dialog) return;
+  const board = dialog.querySelector("#game-board");
+  const message = dialog.querySelector("#game-message");
+  const next = dialog.querySelector("#game-next");
+  const reset = dialog.querySelector("#game-reset");
+  const dishes = [
+    ["Jalebi","jalebi"], ["Aloo Samosa","samosa"], ["Matka Kulfi","matka-kulfi"],
+    ["Cafe Latte","cafe-latte"], ["Bhatti Paneer Tikka","bhatti-paneer"],
+    ["Jeera Rice","jeera-rice"], ["Mango Mojito","mango-mojito"],
+    ["Chocolate Shake","chocolate-shake"], ["Chana Masala","chana-masala"]
+  ];
+  let start;
+  const timers = new Set();
+  function later(fn, ms) {
+    const timer = setTimeout(() => { timers.delete(timer); fn(); }, ms);
+    timers.add(timer);
+  }
+  function stop() {
+    timers.forEach(clearTimeout);
+    timers.clear();
+  }
+  function shuffle(values) {
+    const a = [...values];
+    for (let i = a.length-1; i > 0; i--) {
+      const j = Math.floor(Math.random()*(i+1));
+      [a[i],a[j]] = [a[j],a[i]];
+    }
+    return a;
+  }
+  function node(tag, parent, text = "", cls = "") {
+    const el = document.createElement(tag);
+    el.textContent = text;
+    el.className = cls;
+    parent.append(el);
+    return el;
+  }
+  function button(text, fn, parent = board) {
+    const b = node("button", parent, text);
+    b.type = "button";
+    b.onclick = fn;
+    return b;
+  }
+  function photo(parent, dish, reveal = true) {
+    const img = node("img",parent);
+    img.alt = reveal ? dish[0] : "Mystery dish";
+    img.src = "/static/dishes/" + dish[1] + ".webp";
+  }
+  function stage(cls, text) {
+    stop();
+    board.replaceChildren();
+    board.className = cls;
+    message.textContent = text;
+    next.hidden = true;
+    reset.hidden = false;
+  }
+  function action(text, fn) {
+    next.textContent = text;
+    next.onclick = fn;
+    next.hidden = false;
+  }
+  function finish(text) {
+    stop();
+    message.textContent = text;
+    board.querySelectorAll("button").forEach(b => b.disabled = true);
+    reset.hidden = true;
+    action("Play again", () => start());
+  }
+
+  function pairs() {
+    stage("pairs","Find all six matching dishes. Turn over two cards at a time.");
+    let first, locked = false, moves = 0, found = 0;
+    const deck = shuffle(dishes).slice(0,6);
+    shuffle([...deck,...deck]).forEach((dish,i) => {
+      function hide() {
+        card.disabled = false;
+        card.textContent = "✦";
+        card.setAttribute("aria-label","Card " + (i+1));
+      }
+      const card = button("", () => {
+        if (locked) return;
+        card.disabled = true;
+        card.removeAttribute("aria-label");
+        card.replaceChildren();
+        photo(card,dish);
+        if (!first) { first = {card,dish,hide}; return; }
+        moves++;
+        if (dish === first.dish) {
+          first.card.classList.add("found");
+          card.classList.add("found");
+          first = null;
+          if (++found === 6) return finish("All six pairs in " + moves + " moves!");
+        } else {
+          locked = true;
+          later(() => { first.hide(); hide(); first = null; locked = false; }, 950);
+        }
+        message.textContent = found + " / 6 pairs · " + moves + " moves";
+      });
+      hide();
+    });
+  }
+
+  function duel() {
+    stage("","Choose your opponent. Get three in a row to win.");
+    reset.hidden = true;
+    button("Play against the kitchen", () => play(true));
+    button("Two players · Pass the phone", () => play(false));
+    function play(solo) {
+      stage("duel",solo ? "You’re X. Choose a square." : "X goes first. Pass the phone after each turn.");
+      const lines = [[0,1,2],[3,4,5],[6,7,8],[0,3,6],[1,4,7],[2,5,8],[0,4,8],[2,4,6]];
+      const cells = Array(9).fill("");
+      let turn = "X";
+      const tiles = cells.map((_,i) => {
+        const b = button("", () => { if (!solo || turn === "X") move(i); });
+        b.setAttribute("aria-label","Square " + (i+1));
+        return b;
+      });
+      function move(i) {
+        if (cells[i]) return;
+        tiles[i].textContent = cells[i] = turn;
+        tiles[i].removeAttribute("aria-label");
+        tiles[i].disabled = true;
+        const line = lines.find(row => row.every(n => cells[n] === turn));
+        if (line) {
+          line.forEach(n => tiles[n].classList.add("right"));
+          return finish(solo ? (turn === "X" ? "You win!" : "The kitchen wins!") : turn + " wins!");
+        }
+        if (cells.every(Boolean)) return finish("It’s a draw!");
+        turn = turn === "X" ? "O" : "X";
+        message.textContent = turn + " to play";
+        if (solo && turn === "O") {
+          message.textContent = "Kitchen’s turn…";
+          later(() => {
+            const target = mark => lines.find(row => row.filter(n => cells[n] === mark).length === 2 && row.some(n => !cells[n]))?.find(n => !cells[n]);
+            move(target("O") ?? target("X") ?? [4,...shuffle([0,2,6,8]),1,3,5,7].find(n => !cells[n]));
+          },420);
+        }
+      }
+      action("Change mode",duel);
+      reset.onclick = () => play(solo);
+    }
+  }
+
+  function guess() {
+    const clues = shuffle(dishes).slice(0,5);
+    let score = 0;
+    function round(i) {
+      const dish = clues[i];
+      stage("","Photo " + (i+1) + " / 5 · Which dish is this?");
+      const image = node("div",board,"","dish-clue");
+      photo(image,dish,false);
+      const choices = node("div",board,"","choices");
+      const others = shuffle(dishes.filter(d => d !== dish)).slice(0,3);
+      shuffle([dish,...others]).forEach(d => {
+        const option = button(d[0], () => {
+          image.classList.add("reveal");
+          Array.from(choices.children).forEach(b => {
+            b.disabled = true;
+            if (b.textContent === dish[0]) b.className = "right";
+          });
+          if (d === dish) score++;
+          else option.className = "wrong";
+          const result = (d === dish ? "Correct! " : "It’s " + dish[0] + ". ") + score + " / " + (i+1) + " correct";
+          if (i === 4) return finish(result);
+          message.textContent = result;
+          action("Next photo", () => round(i+1));
+        },choices);
+      });
+    }
+    round(0);
+  }
+
+  function echo() {
+    stage("echo","Watch the numbers light up, then tap them in order.");
+    const pattern = [];
+    let ready = false, index = 0;
+    const pads = ["#843c51","#24675c","#544889","#a54f20"].map((color,i) => {
+      const pad = button(String(i+1), () => {
+        if (!ready) return;
+        if (pattern[index] !== i) {
+          ready = false;
+          return finish("Sequence: " + pattern.map(n => n+1).join(" · ") + ". You cleared " + (pattern.length-1) + " rounds.");
+        }
+        flash(i,140);
+        if (++index === pattern.length) {
+          ready = false;
+          if (pattern.length === 8) { pad.classList.remove("lit"); return finish("Perfect! All eight rounds cleared."); }
+          message.textContent = "Correct! Watch the next sequence.";
+          later(show,750);
+        }
+      });
+      pad.style.setProperty("--pad",color);
+      return pad;
+    });
+    function flash(i,time) {
+      pads[i].classList.add("lit");
+      later(() => pads[i].classList.remove("lit"),time);
+    }
+    function show() {
+      next.hidden = true;
+      index = 0;
+      pattern.push(Math.floor(Math.random()*4));
+      message.textContent = "Round " + pattern.length + " / 8 · Watch…";
+      pattern.forEach((n,i) => later(() => flash(n,430),300+i*700));
+      later(() => { ready = true; message.textContent = "Your turn · Repeat the sequence"; },300+pattern.length*700);
+    }
+    action("Start",show);
+  }
+
+  function words() {
+    const puzzles = shuffle([["PANEER","Fresh cheese"],["SAMOSA","A triangular snack"],["JALEBI","Syrupy spirals"],["BIRYANI","Layered rice"],["KULFI","A frozen dessert"],["LASSI","A yogurt drink"],["NAAN","A tandoor bread"],["MASALA","A blend of spices"]]).slice(0,5);
+    let score = 0;
+    function round(i) {
+      const [word,hint] = puzzles[i];
+      const prompt = "Word " + (i+1) + " / 5 · " + hint;
+      stage("",prompt);
+      const line = node("div",board,"","word-line");
+      const letters = node("div",board,"","letters");
+      const used = [];
+      function draw() {
+        const value = used.map(b => b.textContent).join("");
+        line.textContent = value.padEnd(word.length,"_");
+        undo.disabled = !used.length;
+        message.textContent = prompt;
+        if (value === word) complete(true);
+        else if (used.length === word.length) message.textContent = "Try again. Undo a letter or skip this word.";
+      }
+      function complete(correct) {
+        if (correct) score++;
+        line.textContent = word;
+        board.querySelectorAll("button").forEach(b => b.disabled = true);
+        const result = (correct ? "Correct!" : "Skipped.") + " " + score + " / " + (i+1) + " solved";
+        if (i === 4) return finish(result);
+        message.textContent = result;
+        action("Next word", () => round(i+1));
+      }
+      const mixed = shuffle(word);
+      if (mixed.join("") === word) mixed.reverse();
+      mixed.forEach(ch => {
+        const key = button(ch, () => { key.disabled = true; used.push(key); draw(); },letters);
+      });
+      const undo = button("Undo letter", () => { used.pop().disabled = false; draw(); });
+      action("Skip", () => complete(false));
+      draw();
+    }
+    round(0);
+  }
+
+  const games = {pairs,duel,photo:guess,echo,words};
+  document.querySelectorAll("[data-game]").forEach(link => {
+    const game = games[link.dataset.game];
+    if (!game) return;
+    link.onclick = event => {
+      event.preventDefault();
+      dialog.querySelector("h2").textContent = link.querySelector("strong").textContent;
+      start = () => { reset.onclick = start; game(); dialog.scrollTop = 0; };
+      start();
+      dialog.showModal();
+    };
+  });
+  dialog.querySelector("#game-close").onclick = () => dialog.close();
+  dialog.addEventListener("close",stop);
+  window.addEventListener("pagehide", () => { if (dialog.open) dialog.close(); });
+})();

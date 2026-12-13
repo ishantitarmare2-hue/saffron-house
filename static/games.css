@@ -1,0 +1,74 @@
+.arcade { margin: 4px 0 22px; }
+.arcade-title, #arcade-game header, .game-bar { display:flex; align-items:center; justify-content:space-between; gap:10px; flex-wrap:wrap }
+.arcade-title { margin-bottom:18px }
+.arcade-title h1 { margin-top:5px; font:400 clamp(2rem,6vw,3.4rem)/1 var(--display); color:var(--forest) }
+.arcade-title a,#game-close { background:var(--paper); border:1px solid #d6bea5; border-radius:24px; padding:12px; font:bold .81rem "Segoe UI",sans-serif; color:var(--forest) }
+.arcade-list { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px }
+.game-tile { display:flex; align-items:flex-start; flex-direction:column; position:relative; padding:20px; background:var(--tile); border-radius:16px; color:#fff9ec; overflow:hidden; transition:transform .2s }
+.game-tile:hover { transform:translateY(-3px) }
+.game-tile strong { font:400 clamp(1.3rem,3vw,1.95rem)/1.15 var(--display);letter-spacing:-.025em;margin-bottom:5px }
+.game-tile>span:not(.tile-art) { font-size:.85rem }
+.game-tile .tile-play { margin-top:auto; padding-top:15px; font-weight:700;color:#ffe2a6 }
+.tile-play span { margin-left:6px }
+.tile-pairs { --tile:#692439 }.tile-duel { --tile:#164c46 }.tile-photo { --tile:#8e391d }
+.tile-echo { --tile:#40385f }.tile-words { --tile:#24516b }.tile-quiz { --tile:#75334f }
+.tile-art { position:relative; display:flex; align-self:center; align-items:center;justify-content:center; height:90px; width:112px; margin-bottom:16px; transform:rotate(-7deg); user-select:none }
+.tile-art img { height:78px;width:60px;object-fit:cover;border:3px solid #ffe6bc;border-radius:9px;transform:rotate(-8deg);box-shadow:0 5px 12px #0003 }
+.tile-art img+img { transform:rotate(17deg);margin-left:-25px }
+.tile-photo img { width:86px;height:86px;border-radius:50%;border-width:4px }
+.tile-photo b { position:absolute;bottom:-3px;right:0;border-radius:50%;background:#ffd489;color:#692439;font:700 30px/40px Georgia;width:40px;text-align:center }
+.tile-duel svg { width:100%;height:100% }
+.tile-echo .tile-art { display:grid;grid-template-columns:39px 39px;gap:5px }
+.tile-echo i { height:39px; border-radius:50% 50% 5px 50%;background:#ffd37c }
+.tile-echo i:nth-child(2) {background:#ff9174;transform:rotate(90deg)}
+.tile-echo i:nth-child(3) {background:#9bdad5;transform:rotate(-90deg)}
+.tile-echo i:nth-child(4) {background:#baa6ee;transform:rotate(180deg)}
+.tile-words b,.tile-quiz b { padding:6px;background:#ffdda3;color:#502132;box-shadow:0 4px #b96c3a;border-radius:6px;font:700 23px Georgia;transform:rotate(8deg) }
+.tile-words b:nth-child(odd) { transform:translateY(-9px) rotate(-8deg) }
+.tile-quiz b {font-size:52px;padding:0 12px;transform:rotate(-10deg)}
+.tile-quiz b+b {transform:rotate(21deg);background:#fff3d6}
+.arcade-note {font-size:.84rem;color:var(--muted);margin-top:12px}
+#rewards,#spice-trivia {scroll-margin-top:145px}
+#arcade-game { margin:auto; width:min(94vw,460px);max-height:92dvh;overscroll-behavior:contain }
+#arcade-game header {position:sticky;top:0;z-index:2;background:#502332;color:white;padding:12px 16px}
+#arcade-game h2 {color:inherit;font-size:1.55rem}
+.game-body {padding:clamp(12px,4vw,22px)}
+#game-message {font-weight:600;color:var(--forest);min-height:3em;line-height:1.4;margin-bottom:12px}
+#game-board {display:grid;gap:8px}
+.game-bar {margin-top:18px}
+#arcade-game [hidden] {display:none}
+#game-board button {background:#f3e5ce;color:#502332;border:1px solid #dbc5a7;min-height:45px;padding:7px;border-radius:10px;font-weight:bold;touch-action:manipulation}
+#game-board button:disabled {opacity:1;cursor:default}
+#game-board button.right {background:#19594b;color:white}
+#game-board button.wrong {background:#973326;color:white}
+#game-board.pairs {grid-template-columns:repeat(4,1fr)}
+#game-board.duel {grid-template-columns:repeat(3,1fr);max-width:320px;margin:auto}
+#game-board.echo,.choices {display:grid;grid-template-columns:repeat(2,1fr);gap:9px}
+#game-board:is(.pairs,.duel,.echo) button {aspect-ratio:1;min-width:0;font:600 clamp(1.6rem,8vw,2.8rem) Georgia;padding:0;overflow:hidden}
+#game-board.pairs button {background:#602638;color:#ffdc97}
+.pairs img,.dish-clue img {width:100%;height:100%;object-fit:cover;display:block}
+#game-board.pairs .found {outline:3px solid #278257;outline-offset:-3px}
+#game-board.echo {max-width:270px;margin:auto}
+#game-board.echo button {background:var(--pad);color:white;border:0}
+#game-board.echo button.lit,#game-board.echo button:active {background:#ffdf93;color:#37212b;box-shadow:inset 0 0 0 4px #a96027}
+.dish-clue {border-radius:14px;overflow:hidden;height:min(30vh,240px)}
+.dish-clue img {transform:scale(1.85);transition:transform .35s}
+.dish-clue.reveal img {transform:none}
+.word-line {letter-spacing:.1em;text-align:center;font:700 1.55rem Georgia;color:var(--forest);padding:12px 0}
+.letters {display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:8px auto}
+.letters button {min-width:40px}
+#game-board .letters button:disabled {opacity:.26}
+@media(max-width:690px){
+ .arcade-list {grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ .game-tile {padding:13px 10px}
+ .tile-art {transform:scale(.79) rotate(-7deg);height:80px;margin-bottom:9px}
+ .game-tile>span:not(.tile-art) {font-size:.77rem}
+ .game-tile .tile-play {padding-top:10px}
+ .arcade-title a {font-size:.75rem;padding:10px}
+}
+@media(prefers-reduced-motion:reduce){.game-tile,.dish-clue img{transition:none}}
+#game-board.pairs button { position:relative }
+.pairs img { position:absolute; inset:0 }
+.game-tile:focus-visible,#arcade-game button:focus-visible {outline:3px solid #d7841c;outline-offset:3px}
+#game-board button:focus-visible {outline:3px solid #d7841c;outline-offset:2px}
+#game-board.duel button { font-family:Georgia,serif }

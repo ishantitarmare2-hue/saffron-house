@@ -1,0 +1,45 @@
+<section class="arcade" aria-labelledby="arcade-title">
+  <div class="arcade-title">
+    <div><p class="eyebrow">While you wait</p><h1 id="arcade-title">Table games</h1></div>
+    <a href="#rewards">Rewards · {{ balance }} pts ↓</a>
+  </div>
+  <div class="arcade-list">
+    {% for key, title, label, art in [
+      ('pairs','Menu Match','Find six pairs','pairs'),
+      ('duel','Tic-Tac-Toe','Solo or two players','grid'),
+      ('photo','Guess the Dish','Five photo clues','photo'),
+      ('echo','Kitchen Echo','Repeat the pattern','echo'),
+      ('words','Word Scramble','Unscramble dishes','words'),
+      ('quiz','Spice Trivia','Table leaderboard','quiz')] %}
+    <a class="game-tile tile-{{ key }}" href="{{ '#spice-trivia' if key == 'quiz' else '#' ~ key }}" data-game="{{ key }}">
+      <span class="tile-art" aria-hidden="true">
+        {% if art == 'pairs' %}
+        <img src="/static/dishes/jalebi.webp" alt=""><img src="/static/dishes/jalebi.webp" alt="">
+        {% elif art == 'photo' %}
+        <img src="/static/dishes/bhatti-paneer.webp" alt=""><b>?</b>
+        {% elif art == 'grid' %}
+        <svg viewBox="0 0 100 90" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round">
+          <path d="M36 5v80M64 5v80M10 31h80M10 59h80" opacity=".5"/>
+          <path d="M16 10l14 14m0-14L16 24m54 42 14 14m0-14L70 80"/>
+          <g stroke="#ffd380"><circle cx="50" cy="45" r="9"/><circle cx="77" cy="17" r="9"/><circle cx="23" cy="73" r="9"/></g>
+        </svg>
+        {% elif art == 'echo' %}<i></i><i></i><i></i><i></i>
+        {% elif art == 'words' %}<b>C</b><b>H</b><b>A</b><b>I</b>
+        {% else %}<b>?</b><b>!</b>{% endif %}
+      </span>
+      <strong>{{ title }}</strong><span>{{ label }}</span><span class="tile-play">Play <span aria-hidden="true">↗</span></span>
+    </a>
+    {% endfor %}
+  </div>
+  <p class="arcade-note">Only Spice Trivia counts toward the table leaderboard. Games don’t affect your bill or rewards.</p>
+</section>
+<dialog id="arcade-game" aria-labelledby="game-title">
+  <header><h2 id="game-title"></h2><button type="button" id="game-close">Close</button></header>
+  <div class="game-body">
+    <p role="status" id="game-message"></p>
+    <div id="game-board"></div>
+    <div class="game-bar"><button class="button outline" id="game-reset" type="button">Restart</button>
+      <button class="button primary" id="game-next" type="button" hidden></button>
+    </div>
+  </div>
+</dialog>

@@ -8,6 +8,10 @@
   <title>{% block title %}Saffron House{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static',filename='style.css', v='07') }}">
   <script defer src="{{ url_for('static',filename='app.js') }}"></script>
+  {% if tab == 'extras' %}
+  <link rel="stylesheet" href="{{ url_for('static',filename='games.css') }}">
+  <script defer src="{{ url_for('static',filename='games.js') }}"></script>
+  {% endif %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
   {% block content %}{% endblock %}

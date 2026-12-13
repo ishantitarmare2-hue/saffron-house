@@ -279,7 +279,7 @@
     </article>
     {% endfor %}
   </div>
-  <a class="button outline wide guest-more" href="{{ url_for('guest',token=token,view='extras') }}">{{ icon('extras') }}<span>Play the spice quiz &amp; check rewards</span></a>
+  <a class="button outline wide guest-more" href="{{ url_for('guest',token=token,view='extras') }}">{{ icon('extras') }}<span>Play table games &amp; check rewards</span></a>
   <template id="submitted-order" data-submitted="{{ request.args.get('submitted','') }}"></template>
   {% endif %}
 
@@ -426,15 +426,9 @@
   {% endif %}
 
   {% if tab == 'extras' %}
-  <div class="guest-intro compact">
-    <div>
-      <p class="eyebrow">While You Wait</p>
-      <h1>Rewards &amp; spice quiz</h1>
-    </div>
-    <div class="hero-emblem small" aria-hidden="true">{{ icon('extras') }}</div>
-  </div>
+  {% include 'games.html' %}
   <div class="stack" data-live>
-    <section class="panel loyalty-card">
+    <section id="rewards" class="panel loyalty-card">
       <div class="row">
         <div>
           <p class="eyebrow">Saffron Rewards</p>
@@ -456,13 +450,16 @@
       {% endif %}
     </section>
 
-    <section class="panel">
+    <section class="panel" id="spice-trivia">
       <div class="row">
         <h2>Spice trivia</h2>
         <span class="status ready">{{ 'Round ' ~ (answers|length + 1) ~ ' of ' ~ rounds if question else 'Complete' }}</span>
       </div>
+      {% if answers %}
+      <p>{{ 'Correct!' if answers[-1].correct else 'Last round missed.' }} · {{ answers|sum(attribute='correct') }} / {{ answers|length }} correct so far</p>
+      {% endif %}
       {% if question %}
-      <form class="stack extra-action quiz-form" method="post" action="{{ url_for('guest_action',token=token,action='quiz') }}">
+      <form class="stack extra-action quiz-form" method="post" action="{{ url_for('guest_action',token=token,action='quiz',_anchor='spice-trivia') }}">
         {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}"><input type="hidden" name="round" value="{{ answers|length }}">
         {% if not answers %}<label>Your nickname<input name="nickname" maxlength="24" placeholder="Enter a table nickname" required></label>{% endif %}
         <fieldset class="quiz-options"><legend>{{ question[0] }}</legend>
