@@ -1,0 +1,144 @@
+<p align="center">
+  <img src="static/saffron-house.svg" width="88" alt="Saffron House golden spoon and fork">
+</p>
+<h1 align="center">Saffron House</h1>
+<p align="center"><strong>QR ordering, kitchen tickets and table service for an Indian restaurant</strong></p>
+<p align="center">
+  <a href="https://saffron-house-2kro.onrender.com/"><strong>Open live app</strong></a> &nbsp; · &nbsp;
+  <a href="https://saffron-house-2kro.onrender.com/customers">Choose a table</a> &nbsp; · &nbsp;
+  <a href="https://raw.githubusercontent.com/ishantitarmare2-hue/saffron-house/main/static/SaffronHouse-1.4.apk"><strong>Download Android APK v1.4</strong></a>
+</p>
+
+Guests scan a table card, customise dishes and follow their order from the kitchen to the table. Staff review each order, coordinate four kitchen stations and confirm the bill in a password-protected workspace. The app serves six tables and works across phones, tablets and desktops.
+
+![Saffron House dining menu with plated starters, search and dietary filters](docs/screenshots/menu.webp)
+
+**[Guest experience](#guest-experience) · [Staff workspace](#staff-workspace) · [Games and rewards](#games-and-rewards) · [Android](#android) · [Local setup](#local-setup) · [Deployment](#deployment)**
+
+> The live app connects to a shared restaurant database. Please use a [local copy](#local-setup) for test orders, service requests and payments. All screenshots below use sample visits.
+
+## Guest experience
+
+| Track an order | Play while waiting | Review the bill |
+|:---:|:---:|:---:|
+| ![Order with a kitchen countdown and preparation notes](docs/screenshots/orders.webp) | ![Six games and the guest's rewards balance](docs/screenshots/extras.webp) | ![Itemised bill for Table 03 with a ₹700 total](docs/screenshots/bill.webp) |
+
+1. **Join a table.** Scan the menu QR code, type the short link or choose a table manually. Guests at the same table share orders and a bill.
+2. **Explore 137 menu items.** Search by name or filter by vegetarian and non-vegetarian dishes. Browse starters, mains, breads, drinks, desserts and ice cream. Mains include Bhaji, Dal, Rice & Biryani, Chapati & Paratha and Non-veg Curries.
+3. **Customise a dish.** Open its photo to see pricing and allergen information. Choose a portion where available, select a spice level and leave kitchen notes. Change quantities on the menu or edit the basket before submitting. Paneer Makhani has an optional Mango Lassi deal.
+4. **Follow preparation.** Orders progress through **Placed → Cooking → Ready → Served**. Each item retains its photo, quantity, portion, spice level, notes and price.
+5. **Request service.** Call a waiter or request water, napkins or the bill. Follow each request through staff acceptance and arrival.
+6. **Settle up.** Once all active orders are served, pay in full or split the bill two or three ways. Add an optional 5%, 10% or 15% tip and leave a five-star rating with feedback.
+
+**Payment methods** include cash, UPI, bank transfer, card, Apple Pay and Google Pay. The app records a payment request. Staff collect payment separately and confirm it in the dashboard.
+
+## Staff workspace
+
+[Staff sign-in](https://saffron-house-2kro.onrender.com/ops/login) requires a staff password. On phones, the menu stays at the top and closes when staff select a section or tap outside it.
+
+![Floor overview showing six tables and current service activity](docs/screenshots/floor.webp)
+
+| Section | What staff can do |
+|---|---|
+| **Floor overview** | Monitor active tables, respond to service calls, review daily sales and recent ratings, and close a visit for the next party. |
+| **Order desk** | Check dish photos, prices and preparation details, accept or decline orders and mark ready orders as served. |
+| **Kitchen display** | Start and complete tickets for Tandoor, Curry, Drinks and Snacks. An order becomes ready when all its stations finish. |
+| **Payments** | Review items, payer details, tips and payment methods. Confirm payment and print an itemised receipt. |
+| **Rewards** | Search by rewards ID or quiz nickname, filter by table and visit, review points and decide pending redemptions. |
+| **Table QR codes** | Print all six cards or reprint one. Each card includes a table number, menu QR and short link. Configure guest Wi-Fi to add a join QR and manual connection details. |
+| **Account** | Change the staff password, sign out or request an email reset when recovery is configured. |
+
+<details>
+<summary><strong>See the order desk and kitchen display</strong></summary>
+
+### Order desk
+![Staff reviewing orders and dish details before sending them to the kitchen](docs/screenshots/desk.webp)
+
+### Kitchen display
+![Kitchen tickets grouped by preparation station](docs/screenshots/kitchen.webp)
+
+</details>
+
+## Games and rewards
+
+Guests can play **Menu Match**, **Tic-Tac-Toe**, **Guess the Dish**, **Kitchen Echo**, **Word Scramble** and **Spice Trivia**. Each game has a leaderboard for comparing scores across tables.
+
+- The first win in each game earns **20 points per player per visit**, up to **120 game points**. Replays can improve leaderboard scores.
+- Served orders earn **1 point per ₹10**. Keep using the same browser or app to carry the balance across visits.
+- Open **Extras → Rewards** before payment begins. Staff can **Approve** a request to send the free item to the kitchen or **Reject** it to return the points automatically.
+
+| Masala Chai | Jalebi | Aloo Samosa | Mango Lassi |
+|:---:|:---:|:---:|:---:|
+| 100 points | 150 points | 200 points | 200 points |
+
+<details>
+<summary><strong>See a pending Masala Chai redemption</strong></summary>
+
+![Rewards dashboard showing 120 points earned, 100 pending and 20 available, with Approve and Reject buttons](docs/screenshots/rewards.webp)
+
+</details>
+
+## Android
+
+[**Download Saffron House 1.4 for Android**](https://raw.githubusercontent.com/ishantitarmare2-hue/saffron-house/main/static/SaffronHouse-1.4.apk) · Android 6.0 or later · Internet required
+
+The APK opens the hosted app in Android WebView. Use **Home** to return to the start page, **Reload** to refresh or **Server** to connect to your own deployment. On iPhone, iPad and desktop, use the [web app](https://saffron-house-2kro.onrender.com/).
+
+<details>
+<summary>APK verification · SHA-256</summary>
+
+```text
+dcc410e50842ff1af9825566ead8b42208d7367279ce870ba4cdc886c0ff0459
+```
+
+</details>
+
+## Local setup
+
+The backend uses Python and Flask with Jinja templates, CSS and JavaScript. SQLite stores local data. The hosted version uses PostgreSQL through Psycopg.
+
+Use Git and Python 3.13 with pip. From a terminal, clone the project and create a virtual environment.
+
+```sh
+git clone https://github.com/ishantitarmare2-hue/saffron-house.git
+cd saffron-house
+python -m venv .venv
+```
+
+Activate it with `.\.venv\Scripts\Activate.ps1` in Windows PowerShell or `source .venv/bin/activate` on macOS and Linux.
+
+**Extract only the dish photos.** The archive also contains older templates and scripts. Extracting the entire archive over the checkout will overwrite the current interface.
+
+```sh
+python -m pip install -r requirements.txt
+python -c "import zipfile; z=zipfile.ZipFile('web.zip'); z.extractall(members=[p for p in z.namelist() if p.startswith('static/dishes/')])"
+python app.py --host 127.0.0.1
+```
+
+Open [localhost:8000](http://127.0.0.1:8000/). On first startup with a new SQLite database, the terminal prints a generated staff password unless you supplied `RESTAURANT_PASSWORD`. Save it privately. Keep `restaurant.sqlite3`, credentials and local configuration out of version control.
+
+### Try a complete visit
+
+Open [customer ordering](http://127.0.0.1:8000/customers) in one browser and [the staff dashboard](http://127.0.0.1:8000/ops/floor) in a separate browser profile. Place an order, send it from **Order desk**, finish each ticket in **Kitchen display**, then mark the order served. Request payment from **Bill**, confirm it in **Payments** and close the table.
+
+For phone testing on a trusted local network, run `python app.py` and open **Table QR codes**. The app detects a local address. Connect the phone to the same network and scan a card. Reprint cards if the address or guest Wi-Fi credentials change.
+
+### Tests and maintenance
+
+Run `python -m unittest -v test_rewards` to check game awards, redemptions, payment restrictions, staff reporting and duplicate or simultaneous decisions. Tests use temporary databases.
+
+To reset a local staff password, stop the server, run `python -m flask --app app reset-password` and restart the server.
+
+## Deployment
+
+The [Dockerfile](Dockerfile) installs Waitress, unpacks the web assets and copies the current templates and scripts over them. The [Render blueprint](render.yaml) defines the web service. Connect it to a Neon PostgreSQL database and configure secrets in the hosting dashboard.
+
+| Setting | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string required on Render. |
+| `RESTAURANT_PASSWORD` | Initial staff password. The cloud launcher requires at least 12 characters. Use the dashboard for later changes. |
+| `RESTAURANT_PUBLIC_URL` | HTTPS origin for table links and recovery. Defaults to `RENDER_EXTERNAL_URL` on Render. |
+| `STAFF_RECOVERY_EMAIL`, `RESEND_API_KEY`, `STAFF_MAIL_FROM` | Recovery inbox, Resend API key and optional sender address for password resets. |
+| `RESTAURANT_WIFI_NAME`, `RESTAURANT_WIFI_PASSWORD` | Optional guest Wi-Fi defaults until staff save settings in the dashboard. |
+
+Before opening service, review the menu, prices, allergens, reward costs and preparation estimate in [app.py](app.py). Print a test card and verify that its menu opens the correct table.
