@@ -52,8 +52,18 @@
     <div class="ledger-order">
       {% if item.photo %}<img src="{{ url_for('static', filename='dishes/' ~ item.photo ~ '.webp') }}" alt="" loading="lazy" width="54" height="54">{% endif %}
       <div class="ledger-dish"><strong>{{ item.name }}</strong><small>Order #{{ item.order }} · Table {{ '%02d'|format(item.table) }} · {{ item.time }}</small></div>
-      <span class="ledger-state {{ item.status|lower }}">{{ {'New':'Awaiting staff','Declined':'Refunded'}.get(item.status,item.status) }}</span>
+      <span class="ledger-state {{ item.status|lower }}">{{ {'New':'Awaiting staff','Declined':'Refunded','Cooking':'Approved · Cooking'}.get(item.status,item.status) }}</span>
       <strong>{{ item.cost }} pts</strong>
+      {% if item.actionable %}
+      <form class="reward-decisions" method="post" aria-label="Reward order {{ item.order }}">
+        {{ csrf() }}
+        <small>Approve to send to the kitchen. Reject to return {{ item.cost }} points.</small>
+        {% for decision, label in [('approve','Approve'),('reject','Reject')] %}
+        <button type="submit" class="button {{ 'primary' if decision == 'approve' else 'outline' }}"
+          formaction="{{ url_for('staff_action',action='reward-' ~ decision,identifier=item.order,q=search,table=table_id,scope=scope,page=page) }}">{{ label }}</button>
+        {% endfor %}
+      </form>
+      {% endif %}
     </div>
     {% endfor %}
     {% else %}<p class="ledger-help">No free items requested.</p>{% endif %}

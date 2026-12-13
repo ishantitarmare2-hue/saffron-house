@@ -42,3 +42,12 @@
  .ledger-balance {width:100%;display:flex;align-items:center;justify-content:space-between;padding:8px 10px}
  .ledger-overview strong {font-size:1.6rem}
 }
+.reward-decisions {flex:1 0 100%;display:grid;align-items:center;gap:10px;grid-template-columns:1fr auto auto;background:#f8f0e4;border-radius:12px;padding:12px}
+.reward-decisions .button {min-height:44px;min-width:100px}
+.reward-decisions .outline {color:#922f24;border-color:#c5877b;background:#fffaf2}
+.reward-decisions .outline:hover {background:#ffebe5}
+@media(max-width:670px){
+  .reward-decisions {grid-template-columns:repeat(2,minmax(0,1fr));padding:10px;gap:8px}
+  .reward-decisions small {grid-column:1/-1}
+  .reward-decisions .button {min-width:0;padding:8px}
+}

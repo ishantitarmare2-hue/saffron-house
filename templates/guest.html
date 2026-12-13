@@ -268,7 +268,7 @@
       {% if order.status == 'New' %}<p class="status-note">Waiting for staff confirmation before firing to the kitchen.</p>{% endif %}
       {% if order.status == 'Cooking' %}<div class="timer"><strong data-countdown="{{ order.sent + eta }}">—</strong><span>Estimated time</span></div>{% endif %}
       {% if order.status == 'Ready' %}<p class="status-note ready-note">{{ icon('check') }} Your food is plated and on its way to your table.</p>{% endif %}
-      {% if order.status == 'Declined' %}<p class="status-note declined-note">{{ icon('alert') }} Staff declined this order. Please speak with your server.</p>{% endif %}
+      {% if order.status == 'Declined' %}<p class="status-note declined-note">{{ icon('alert') }} {% if order.redeemed %}Reward declined. {{ order.redeemed }} points returned to the customer who redeemed it.{% else %}Staff declined this order. Please speak with your server.{% endif %}</p>{% endif %}
 
       <div class="ordered-items-list">
         {% for item in order['items'] %}

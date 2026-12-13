@@ -489,7 +489,9 @@ def create_app(database=None, announce=False):
         return visit
 
     def orders_for(visit_id):
-        orders = [dict(row) for row in all_rows("SELECT * FROM orders WHERE visit_id=? ORDER BY id DESC", (visit_id,))]
+        orders = [dict(row) for row in all_rows("""SELECT o.*, COALESCE(om.redeemed,0) AS redeemed
+            FROM orders o LEFT JOIN order_members om ON om.order_id=o.id
+            WHERE o.visit_id=? ORDER BY o.id DESC""", (visit_id,))]
         for order in orders:
             order["items"] = all_rows("SELECT * FROM items WHERE order_id=? ORDER BY id", (order["id"],))
             order["total"] = sum(item["unit"] * item["qty"] for item in order["items"])
@@ -995,11 +997,13 @@ def create_app(database=None, announce=False):
                 elif status != "Declined":
                     guest["pending"] += row["redeemed"]
                 guest["redemptions"].append(dict(order=row["order_id"], table=row["table_id"],
+                    actionable=status == "New" and row["closed"] is None,
                     time=datetime.fromtimestamp(row["created"]).strftime("%d %b %Y · %H:%M"),
                     cost=row["redeemed"], status=status, photo=DISH_PHOTOS.get(row["dish"]),
                     name=row["dish"].removesuffix(" (reward)")))
         matches = [g for g in customers.values() if search.casefold() in
                    " ".join([g["code"], *g["names"]]).casefold()]
+        matches.sort(key=lambda guest: not any(item["actionable"] for item in guest["redemptions"]))
         count = len(matches)
         pages = max(1, (count+14)//15)
         page = min(page, pages)
@@ -1077,23 +1081,33 @@ def create_app(database=None, announce=False):
     def staff_action(action, identifier):
         tab = "floor"
         stamp = int(time())
+        reward_action = action in ("reward-approve", "reward-reject")
+        if reward_action:
+            action = "send" if action == "reward-approve" else "decline"
+            destination = url_for("reward_desk", **{key: request.args[key]
+                for key in ("q", "table", "scope", "page") if key in request.args})
         with write() as conn:
             if action in ("send", "decline", "serve", "ticket"):
                 tab = "kitchen" if action == "ticket" else "orders"
-                order = one("""SELECT o.* FROM orders o JOIN visits v ON v.id=o.visit_id
-                    WHERE o.id=? AND v.closed IS NULL""", (identifier,))
-                if order is None:
+                order = one("""SELECT o.*, v.closed, om.member_id, om.redeemed FROM orders o
+                    JOIN visits v ON v.id=o.visit_id LEFT JOIN order_members om ON om.order_id=o.id
+                    WHERE o.id=?""", (identifier,))
+                if order is None or (reward_action and not order["redeemed"]):
                     abort(404)
                 status = order["status"]
+                if reward_action and (order["closed"] is not None or status != "New"):
+                    flash(f"Reward #{identifier} is no longer awaiting approval. No changes made.")
+                    return redirect(destination)
+                if order["closed"] is not None:
+                    abort(404)
                 if action == "send" and status == "New":
                     conn.execute("UPDATE orders SET status='Cooking',sent=? WHERE id=?", (stamp, identifier))
                     conn.execute("""INSERT INTO tickets
                         SELECT DISTINCT order_id,station,'Queued',? FROM items WHERE order_id=?""", (stamp, identifier))
                 elif action == "decline" and status == "New":
                     conn.execute("UPDATE orders SET status='Declined' WHERE id=?", (identifier,))
-                    reward = one("SELECT * FROM order_members WHERE order_id=? AND redeemed>0", (identifier,))
-                    if reward:
-                        conn.execute("UPDATE members SET balance=balance+? WHERE id=?", (reward["redeemed"], reward["member_id"]))
+                    if order["redeemed"]:
+                        conn.execute("UPDATE members SET balance=balance+? WHERE id=?", (order["redeemed"], order["member_id"]))
                 elif action == "serve" and status == "Ready":
                     conn.execute("UPDATE orders SET status='Served' WHERE id=?", (identifier,))
                     member = one("SELECT member_id FROM order_members WHERE order_id=?", (identifier,))
@@ -1131,6 +1145,12 @@ def create_app(database=None, announce=False):
                     flash("Table closed and ready for the next guests.")
             else:
                 abort(404)
+        if reward_action:
+            if action == "send":
+                flash(f"Reward #{identifier} approved and sent to the kitchen.")
+            else:
+                flash(f"Reward #{identifier} rejected. {order['redeemed']} points returned to the customer.")
+            return redirect(destination)
         return redirect(f"/ops/{tab}")
 
     @app.cli.command("reset-password")

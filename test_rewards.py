@@ -14,6 +14,7 @@ class TestGameRewards(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         password = secrets.token_urlsafe(24)
+        self.password = password
         with patch.dict(os.environ, RESTAURANT_PASSWORD=password):
             app = create_app(Path(temp.name) / 'test.db')
         app.testing = True
@@ -104,6 +105,8 @@ class TestGameRewards(unittest.TestCase):
             self.action('ticket',1,station='Drinks',current=state)
         self.action('serve',1)
         self.assertEqual(self.wallet()['balance'],240)
+        for action in ('reward-approve','reward-reject'):
+            self.assertEqual(self.staff.post('/ops/action/'+action+'/1', data=dict(csrf=self.staff_csrf)).status_code,404)
         self.assertIn('Food<strong>240 pts', self.staff.get('/ops/rewards').text)
         for oid,(key,cost) in enumerate(REWARDS.items(),2):
             self.redeem(key)
@@ -145,6 +148,73 @@ class TestGameRewards(unittest.TestCase):
         self.assertIn('Redeemed<strong>0 pts',history)
         self.assertIn('Available balance</small><strong>120 pts',history)
         self.assertIn('No matching customers',self.staff.get('/ops/rewards?scope=open').text)
+
+    def test_reward_decisions(self):
+        from html import unescape
+        import re
+        self.win_all()
+        self.redeem(8)
+        desk = '/ops/rewards?scope=open&table=1&q=guest'
+        html = self.staff.get(desk).text
+        actions = [unescape(u) for u in re.findall(r'formaction="([^"]+)"', html)]
+        self.assertEqual(len(actions), 2)
+        approve, reject = actions
+        self.assertIn('/reward-approve/1?', approve)
+        self.assertIn('/reward-reject/1?', reject)
+        self.assertEqual(self.c.post(reject,data=dict(csrf=self.csrf)).status_code,302)
+        self.assertEqual(self.staff.post(reject).status_code,400)
+        self.assertEqual(self.wallet()['balance'],20)
+        result = self.staff.post(reject,data=dict(csrf=self.staff_csrf),follow_redirects=True)
+        self.assertEqual(result.request.path, '/ops/rewards')
+        self.assertEqual(result.request.args['q'], 'guest')
+        self.assertIn('100 points returned', result.text)
+        self.assertNotIn('formaction=',result.text)
+        self.action('reward-reject',1)
+        self.action('reward-approve',1)
+        self.action('decline',1)
+        self.assertEqual(self.wallet()['balance'],120)
+        self.assertIn('100 points returned', self.c.get(self.url+'?view=orders').text)
+        self.redeem(8)
+        self.action('reward-approve',2)
+        self.action('reward-approve',2)
+        self.action('reward-reject',2)
+        self.assertEqual(self.wallet()['balance'],20)
+        html = self.staff.get(desk).text
+        self.assertIn('Approved · Cooking',html)
+        self.assertNotIn('formaction=',html)
+        self.assertIn('Masala Chai (reward)', self.staff.get('/ops/kitchen').text)
+        for state in ('Queued','Preparing'):
+            self.action('ticket',2,station='Drinks',current=state)
+        self.action('serve',2)
+        self.action('close',1)
+        self.action('reward-reject',2)
+        self.assertEqual(self.c.get(self.url+'/games/standings?seating=seating-1').json['balance'],20)
+
+    def test_simultaneous_decisions(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        self.win_all()
+        self.redeem(8)
+        barrier = Barrier(2)
+        def submit(decision):
+            client = self.staff.application.test_client()
+            client.get('/ops/login')
+            with client.session_transaction() as session:
+                csrf = session['csrf']
+            client.post('/ops/login', data=dict(csrf=csrf, password=self.password))
+            client.get('/ops/rewards')
+            with client.session_transaction() as session:
+                csrf = session['csrf']
+            barrier.wait(timeout=15)
+            return client.post('/ops/action/reward-'+decision+'/1',data=dict(csrf=csrf)).location
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            self.assertEqual(list(pool.map(submit, ['approve','reject'])), ['/ops/rewards']*2)
+        html = self.staff.get('/ops/rewards').text
+        self.assertNotIn('formaction=',html)
+        approved = 'Approved · Cooking' in html
+        self.assertNotEqual(approved, 'Refunded' in html)
+        self.assertEqual(self.wallet()['balance'],20 if approved else 120)
+        self.assertEqual('Masala Chai (reward)' in self.staff.get('/ops/kitchen').text,approved)
 
     def test_reward_order(self):
         self.win_all()
