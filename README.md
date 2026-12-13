@@ -12,6 +12,8 @@
 <p align="center">
   <a href="https://saffron-house-2kro.onrender.com/"><img src="https://img.shields.io/badge/Live%20Demo-66283B?style=for-the-badge&amp;logo=render&amp;logoColor=FFDA93" alt="Live Demo"></a>
   <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.4/SaffronHouse-1.4.apk"><img src="https://img.shields.io/badge/APK%20Download-F1C77C?style=for-the-badge&amp;logo=android&amp;logoColor=49232E" alt="APK Download"></a>
+  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/latest"><img src="https://img.shields.io/github/v/release/ishantitarmare2-hue/saffron-house?style=for-the-badge&amp;label=Latest%20Release&amp;logo=github&amp;labelColor=49232E&amp;color=F1C77C" alt="Latest release"></a>
+  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.4"><img src="https://img.shields.io/github/downloads/ishantitarmare2-hue/saffron-house/v1.4/SaffronHouse-1.4.apk?displayAssetName=false&amp;style=for-the-badge&amp;label=APK%20Downloads&amp;logo=android&amp;logoColor=3DDC84&amp;labelColor=49232E&amp;color=145746" alt="APK downloads for v1.4"></a>
 </p>
 
 Guests scan a table card or [choose a table](https://saffron-house-2kro.onrender.com/customers), customise dishes and follow their order from the kitchen to the table. Staff review each order, coordinate four kitchen stations and confirm the bill in a password-protected workspace. The app serves six tables and works across phones, tablets and desktops.
