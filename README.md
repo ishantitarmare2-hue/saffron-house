@@ -4,12 +4,17 @@
   </a>
 </p>
 <p align="center">
-  <a href="https://saffron-house-2kro.onrender.com/"><strong>Open live app</strong></a> &nbsp; · &nbsp;
-  <a href="https://saffron-house-2kro.onrender.com/customers">Choose a table</a> &nbsp; · &nbsp;
-  <a href="https://raw.githubusercontent.com/ishantitarmare2-hue/saffron-house/main/static/SaffronHouse-1.4.apk"><strong>Download Android APK v1.4</strong></a>
+  <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-306998?style=for-the-badge&amp;logo=python&amp;logoColor=FFD343" alt="Python"></a>
+  <a href="https://flask.palletsprojects.com/"><img src="https://img.shields.io/badge/Flask-292729?style=for-the-badge&amp;logo=flask&amp;logoColor=white" alt="Flask"></a>
+  <a href="https://www.postgresql.org/"><img src="https://img.shields.io/badge/PostgreSQL-336791?style=for-the-badge&amp;logo=postgresql&amp;logoColor=white" alt="PostgreSQL"></a>
+  <a href="https://developer.android.com/"><img src="https://img.shields.io/badge/Android-145746?style=for-the-badge&amp;logo=android&amp;logoColor=3DDC84" alt="Android"></a>
+</p>
+<p align="center">
+  <a href="https://saffron-house-2kro.onrender.com/"><img src="https://img.shields.io/badge/Live%20Demo-66283B?style=for-the-badge&amp;logo=render&amp;logoColor=FFDA93" alt="Live Demo"></a>
+  <a href="https://raw.githubusercontent.com/ishantitarmare2-hue/saffron-house/main/static/SaffronHouse-1.4.apk"><img src="https://img.shields.io/badge/APK%20Download-F1C77C?style=for-the-badge&amp;logo=android&amp;logoColor=49232E" alt="APK Download"></a>
 </p>
 
-Guests scan a table card, customise dishes and follow their order from the kitchen to the table. Staff review each order, coordinate four kitchen stations and confirm the bill in a password-protected workspace. The app serves six tables and works across phones, tablets and desktops.
+Guests scan a table card or [choose a table](https://saffron-house-2kro.onrender.com/customers), customise dishes and follow their order from the kitchen to the table. Staff review each order, coordinate four kitchen stations and confirm the bill in a password-protected workspace. The app serves six tables and works across phones, tablets and desktops.
 
 ![Saffron House dining menu with plated starters, search and dietary filters](docs/screenshots/menu.webp)
 
