@@ -1,0 +1,125 @@
+name: Build and release Android APK
+
+on:
+  push:
+    tags: ['v[0-9]*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Test version (build and verify only, no release)
+        required: true
+        default: v1.5
+      unsigned_test:
+        description: Skip signing for a manual compiler test
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.repository == 'ishantitarmare2-hue/saffron-house' && (github.event_name == 'push' || github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Validate version and source
+        id: version
+        env:
+          VERSION_TAG: ${{ inputs.version || github.ref_name }}
+        run: |
+          git merge-base --is-ancestor HEAD origin/main || { echo "Tag must point to a commit on main"; exit 1; }
+          python3 -c 'from android.package_release import version; import os; print(version(os.environ["VERSION_TAG"]))'
+          echo "tag=$VERSION_TAG" >> "$GITHUB_OUTPUT"
+      - name: Compile, align and check package metadata
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          if [[ ! -x "$ANDROID_HOME/build-tools/35.0.0/aapt2" || ! -f "$ANDROID_HOME/platforms/android-35/android.jar" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-35" "build-tools;35.0.0"
+          fi
+          python3 android/package_release.py "$TAG" "$RUNNER_TEMP/aligned.apk"
+      - name: Sign and verify against the original v1.4 certificate
+        if: github.event_name == 'push' || !inputs.unsigned_test
+        env:
+          SIGNING_STORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          SIGNING_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          TAG: ${{ steps.version.outputs.tag }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${SIGNING_STORE:?Missing ANDROID_KEYSTORE_BASE64}" "${SIGNING_PASSWORD:?Missing ANDROID_KEYSTORE_PASSWORD}"
+          trap 'rm -f signing.p12' EXIT
+          printf '%s' "$SIGNING_STORE" | base64 --decode > signing.p12
+          unset SIGNING_STORE
+          apk="SaffronHouse-${TAG#v}.apk"
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" sign --ks signing.p12 --ks-key-alias saffron --ks-pass env:SIGNING_PASSWORD \
+            --key-pass env:SIGNING_PASSWORD --v4-signing-enabled false --out "$apk" aligned.apk
+          unset SIGNING_PASSWORD
+          "$signer" verify --verbose --print-certs "$apk" | tee certificate.txt
+          grep -Fx 'Signer #1 certificate SHA-256 digest: 47feb68d2c20e4f61e4c3bdf06b62cffe349371c0f32ade849922cdf18ce6b1d' certificate.txt
+          sha256sum "$apk"
+      - name: Transfer only the verified APK to the release job
+        if: github.event_name == 'push'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-android
+          path: ${{ runner.temp }}/SaffronHouse-*.apk
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-android
+      - name: Publish signed APK with release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          apk="SaffronHouse-${TAG#v}.apk"
+          latest=$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)
+          python3 - "$latest" "$TAG" <<'PY'
+          import sys
+          def version(tag):
+              return (list(map(int, tag.removeprefix('v').split('.'))) + [0])[:3]
+          if version(sys.argv[2]) <= version(sys.argv[1]):
+              sys.exit("The tag must be newer than the latest release.")
+          PY
+          digest=$(sha256sum "$apk" | cut -d' ' -f1)
+          cat > notes.md <<EOF
+          [**Download Saffron House ${TAG#v} for Android**](https://github.com/$GH_REPO/releases/download/$TAG/$apk) · [Open web app](https://saffron-house-2kro.onrender.com/) · [Features and screenshots](https://github.com/$GH_REPO#readme)
+
+          Install **$apk** on Android 6.0 or later. This signed update opens the hosted restaurant and requires internet access.
+
+          **SHA-256** \`$digest\`
+          EOF
+          gh release create "$TAG" "$apk" --verify-tag --latest --title "Saffron House $TAG" --notes-file notes.md --generate-notes
+
+  update-readme:
+    needs: release
+    permissions:
+      contents: write
+    uses: ./.github/workflows/android-readme.yml

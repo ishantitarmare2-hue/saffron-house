@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+*.sqlite3*
+android-build/
+*.p12
+*.jks
+*.keystore
+signing-password.txt
+*.apk
+*.idsig
+.env
+static/dishes/
