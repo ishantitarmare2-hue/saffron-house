@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="static/saffron-house.svg" width="88" alt="Saffron House golden spoon and fork">
+  <a href="https://saffron-house-2kro.onrender.com/">
+    <img src="docs/social-preview.png" width="100%" alt="Saffron House — QR ordering and table service for restaurants. Open the live app.">
+  </a>
 </p>
-<h1 align="center">Saffron House</h1>
-<p align="center"><strong>QR ordering, kitchen tickets and table service for an Indian restaurant</strong></p>
 <p align="center">
   <a href="https://saffron-house-2kro.onrender.com/"><strong>Open live app</strong></a> &nbsp; · &nbsp;
   <a href="https://saffron-house-2kro.onrender.com/customers">Choose a table</a> &nbsp; · &nbsp;
