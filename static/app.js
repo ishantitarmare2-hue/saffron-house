@@ -41,7 +41,7 @@ function initializeMenu() {
   function filter() {
     let visible = 0;
     const diet = document.querySelector('input[name="diet"]:checked').value;
-    const query = search.value.trim().toLowerCase();
+    const terms = search.value.toLowerCase().split(/[\s-]+/).filter(Boolean);
     if (searchClear) searchClear.hidden = search.value.length === 0;
     mainFilters.hidden = category !== "Mains";
     if (dessertFilters) dessertFilters.hidden = category !== "Desserts & Ice Cream";
@@ -51,7 +51,7 @@ function initializeMenu() {
         (category === "Mains" && mainSection !== "All" && dish.dataset.section !== mainSection) ||
         (category === "Desserts & Ice Cream" && dessertSection !== "All" && dish.dataset.section !== dessertSection) ||
         (category === "Drinks" && drinkSection !== "All" && dish.dataset.section !== drinkSection);
-      dish.hidden = outsideSection || (diet !== "All dishes" && dish.dataset.diet !== diet) || (category !== "All" && dish.dataset.category !== category) || !dish.dataset.search.includes(query);
+      dish.hidden = outsideSection || (diet !== "All dishes" && dish.dataset.diet !== diet) || (category !== "All" && dish.dataset.category !== category) || !terms.every(term => dish.dataset.search.includes(term));
       if (!dish.hidden) visible++;
     });
     document.querySelectorAll(".menu-group").forEach(group => {
