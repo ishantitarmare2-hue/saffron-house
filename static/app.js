@@ -29,7 +29,7 @@ function initializeMenu() {
   let lines = [];
   try {
     const saved = JSON.parse(sessionStorage.getItem(storageKey));
-    if (saved && saved.visit === guest.dataset.visit) lines = saved.lines;
+    if (saved?.visit === guest.dataset.visit && Array.isArray(saved.lines) && saved.lines.length <= 30) lines = saved.lines;
   } catch {
     // The menu can still be used when browser storage is unavailable.
   }
@@ -83,8 +83,8 @@ function initializeMenu() {
     });
   });
 
-  function portionPrice() {
-    return size.value === "Half" ? Math.floor(current[4] * .75) : current[4];
+  function portionPrice(dish = current, portion = size.value) {
+    return portion === "Half" ? Math.floor(dish[4] * .75) : dish[4];
   }
   function showPrice() {
     const unit = portionPrice();
@@ -103,6 +103,38 @@ function initializeMenu() {
     }
     button.addEventListener("click", () => openDish(button, dish));
   });
+
+  // A menu can change between visits to this page, even within one seating.
+  if (basket && lines.length) {
+    const menu = new Map(cards.map(({dish}) => [dish[0], dish]));
+    const restored = [];
+    let repriced = false;
+    for (const line of lines) {
+      const dish = menu.get(line?.id);
+      if (!dish || line.name !== dish[1] ||
+          !(dish[9] ? ["Full", "Half"] : ["Regular"]).includes(line.size) ||
+          !Number.isInteger(line.qty) || line.qty < 1 || line.qty > 20 ||
+          !["Mild", "Medium", "Hot"].includes(line.spice) ||
+          typeof line.notes !== "string" || line.notes.length > 160 ||
+          typeof line.deal !== "boolean" || (line.deal && line.id !== 1)) continue;
+      const unit = portionPrice(dish, line.size) + (line.deal ? dealPrice : 0);
+      if (unit !== line.unit) repriced = true;
+      restored.push({...line, unit});
+    }
+    const removed = restored.length !== lines.length;
+    if (removed || repriced) {
+      lines = restored;
+      save();
+      const notice = document.createElement("p");
+      notice.className = "panel";
+      notice.setAttribute("role", "status");
+      notice.textContent = [
+        removed && "Some saved selections are no longer available and were removed.",
+        repriced && "Prices have changed. Review your updated total before ordering."
+      ].filter(Boolean).join(" ");
+      search.closest(".guest-main").prepend(notice);
+    }
+  }
 
   function openDish(button, dish, line = null) {
     current = dish;
