@@ -36,6 +36,11 @@
     </tbody>
   </table>
   <div class="receipt-summary">
+    {% set free_qty = items|selectattr("unit", "equalto", 0)|sum(attribute="qty") %}
+    <div class="line">
+      <span>Items served{% if free_qty %} ({{ free_qty }} complimentary){% endif %}</span>
+      <strong>{{ items|sum(attribute="qty") }}</strong>
+    </div>
     <div class="line"><span>Food subtotal</span><strong>{{ subtotal|money }}</strong></div>
     {% if payment.tip_percent %}<div class="line"><span>Tip ({{ payment.tip_percent }}%)</span><strong>{{ tip|money }}</strong></div>{% endif %}
     <div class="line total"><strong>Table total</strong><strong>{{ (subtotal + tip)|money }}</strong></div>
