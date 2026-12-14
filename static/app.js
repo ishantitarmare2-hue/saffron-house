@@ -26,10 +26,11 @@ function initializeMenu() {
   const mainFilters = byId("main-filters");
   const dessertFilters = byId("dessert-filters");
   const drinkFilters = byId("drink-filters");
+  const maxSelections = 30;
   let lines = [];
   try {
     const saved = JSON.parse(sessionStorage.getItem(storageKey));
-    if (saved?.visit === guest.dataset.visit && Array.isArray(saved.lines) && saved.lines.length <= 30) lines = saved.lines;
+    if (saved?.visit === guest.dataset.visit && Array.isArray(saved.lines) && saved.lines.length <= maxSelections) lines = saved.lines;
   } catch {
     // The menu can still be used when browser storage is unavailable.
   }
@@ -86,11 +87,21 @@ function initializeMenu() {
   function portionPrice(dish = current, portion = size.value) {
     return portion === "Half" ? Math.floor(dish[4] * .75) : dish[4];
   }
+  function needsBasketReview() {
+    return !editingLine && lines.length >= maxSelections;
+  }
   function showPrice() {
     const unit = portionPrice();
     byId("dish-unit-price").textContent = rupees.format(unit);
     const add = byId("add-dish");
-    if (add) add.textContent = (editingLine ? "Save changes · " : "Add to order · ") + rupees.format((unit + (mealDeal.checked ? dealPrice : 0)) * (Number(qty.value) || 1));
+    if (!add) return;
+    // Reviewing a full basket must work even if the unsaved quantity is invalid.
+    add.formNoValidate = needsBasketReview();
+    if (needsBasketReview()) {
+      add.textContent = `${maxSelections} selections reached · Review order`;
+      return;
+    }
+    add.textContent = (editingLine ? "Save changes · " : "Add to order · ") + rupees.format((unit + (mealDeal.checked ? dealPrice : 0)) * (Number(qty.value) || 1));
   }
   const cards = [];
   document.querySelectorAll("[data-dish]").forEach(button => {
@@ -168,7 +179,12 @@ function initializeMenu() {
   });
   byId("dish-form").addEventListener("submit", event => {
     event.preventDefault();
-    if (!basket || (!editingLine && lines.length >= 30)) return;
+    if (!basket) return;
+    if (needsBasketReview()) {
+      dishDialog.close();
+      basketDialog.showModal();
+      return;
+    }
     const unit = portionPrice();
     const selection = {id: current[0], name: current[1], unit: unit + (mealDeal.checked ? dealPrice : 0), deal: mealDeal.checked, size: size.value, qty: Number(qty.value),
       spice: byId("dish-spice").value, notes: byId("dish-notes").value.trim()};
@@ -190,7 +206,7 @@ function initializeMenu() {
       if (!last.qty) lines.splice(index, 1);
     } else if (last && last.qty < 20) {
       last.qty++;
-    } else if (lines.length < 30) {
+    } else if (lines.length < maxSelections) {
       // Repeat the most recent customization, or use the menu defaults for a new dish.
       lines.push(last ? {...last, qty: 1} : {
         id: dish[0], name: dish[1], unit: dish[4], size: dish[9] ? "Full" : "Regular",
@@ -212,7 +228,7 @@ function initializeMenu() {
       const quantity = matches.reduce((sum, line) => sum + line.qty, 0);
       stepper.querySelector("output").textContent = quantity;
       stepper.querySelector("[data-minus]").disabled = quantity === 0;
-      stepper.querySelector("[data-plus]").disabled = lines.length >= 30 && !(matches.at(-1)?.qty < 20);
+      stepper.querySelector("[data-plus]").disabled = lines.length >= maxSelections && !(matches.at(-1)?.qty < 20);
     }
     const container = byId("basket-lines");
     container.replaceChildren(...lines.map((line, index) => {
