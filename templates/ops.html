@@ -128,7 +128,7 @@
       {% if demo %}
       <section class="panel demo-pair">
         <div class="row"><h2>Pair customer phones</h2><span class="count">{{ access.values()|sum(attribute='devices') }} connected</span></div>
-        <p>Each link works once for five minutes. To invite another phone at the same table, generate another code. Guests at the same table share a bill.</p>
+        <p>QR codes refresh automatically every 5 minutes. Each code works once. Connected phones stay signed in and share their table’s bill.</p>
         <div class="demo-grid">
           {% for table in tables %}
           {% set invite = invites.get(table.id) %}
@@ -136,14 +136,15 @@
           <article id="pair-{{ table.id }}" class="demo-seat">
             <h3>Table {{ '%02d'|format(table.id) }}</h3>
             <small>{{ connected }} {{ 'phone' if connected == 1 else 'phones' }} connected</small>
-            {% if invite %}
+            {% if invite %}<small>Next QR in <span data-qr-seconds="{{ invite.expires - now }}">{{ (invite.expires - now) // 60 }}:{{ '%02d'|format((invite.expires - now) % 60) }}</span></small>{% endif %}
+            {% if invite and not invite.claimed %}
               {% if invite.svg %}<div class="demo-qr" role="img" aria-label="Customer demo QR for table {{ table.id }}">{{ invite.svg|safe }}</div>{% endif %}
               <label>Customer link<input readonly value="{{ invite.link }}" aria-label="Customer link for table {{ table.id }}"></label>
             {% else %}
               <p>{{ 'Ready to order' if connected else 'No active link' }}</p>
             {% endif %}
             <form method="post" action="{{ url_for('pair_phone', identifier=table.id) }}">
-              {{ csrf() }}<button class="button outline compact">{{ 'Replace QR code' if invite else 'Add another phone' if connected else 'Pair phone' }}</button>
+              {{ csrf() }}<button class="button outline compact">{{ 'Replace QR code' if invite and not invite.claimed else 'Add another phone' if connected else 'Pair phone' }}</button>
             </form>
           </article>
           {% endfor %}

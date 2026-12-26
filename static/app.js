@@ -328,17 +328,41 @@ function renderTimers() {
   });
 }
 
+// Use the server's remaining lifetime so a laptop with a different clock
+// still requests a fresh code. The server alone decides when to rotate.
+function updateDemoTimers() {
+  let due = false;
+  const now = Date.now();
+  for (const timer of document.querySelectorAll("[data-qr-seconds]")) {
+    timer.deadline ??= now + Number(timer.dataset.qrSeconds) * 1000;
+    const left = Math.ceil((timer.deadline - now) / 1000);
+    if (left <= 0) {
+      due = true;
+      timer.textContent = "refreshing…";
+    } else {
+      timer.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
+    }
+  }
+  return due;
+}
+
 let refreshing = false;
 async function refresh() {
   const live = document.querySelector("[data-live]");
-  if (!live || refreshing || document.hidden || live.contains(document.activeElement) || live.querySelector("[data-editing]")) return;
+  if (!live || refreshing || document.hidden) return;
+  // Selecting a customer link normally pauses polling. At expiry the link
+  // is invalid, so allow the demo floor to replace it even while focused.
+  const rotate = updateDemoTimers();
+  const busy = () => live.querySelector("[data-editing]") || (!rotate && live.contains(document.activeElement));
+  if (busy()) return;
   refreshing = true;
   try {
     const response = await fetch(location.href, {cache: "no-store"});
     if (!response.ok || response.redirected) return;
     const next = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("[data-live]");
-    if (next && !live.contains(document.activeElement) && !live.querySelector("[data-editing]")) {
+    if (next && !busy()) {
       live.replaceWith(next);
+      updateDemoTimers();
       initializePayment();
       renderTimers();
     }
@@ -442,6 +466,12 @@ initializePayment();
 renderTimers();
 setInterval(renderTimers, 1000);
 setInterval(refresh, 4000);
+if (document.querySelector("[data-qr-seconds]")) {
+  updateDemoTimers();
+  setInterval(() => { if (updateDemoTimers()) refresh(); }, 1000);
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
+  window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
+}
 
 // Keep the email token out of HTTP request URLs and access logs.
 const resetToken = document.getElementById("reset-token");
