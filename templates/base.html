@@ -8,7 +8,7 @@
   <title>{% block title %}Saffron House{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static',filename='style.css', v='07') }}">
   <script defer src="{{ url_for('static',filename='app.js') }}"></script>
-  {% if demo or tab == 'floor' %}<link rel="stylesheet" href="{{ url_for('static',filename='demo.css') }}">{% endif %}
+  {% if demo or tab == 'floor' %}<link rel="stylesheet" href="{{ url_for('static',filename='demo.css',v=2) }}">{% endif %}
   {% if geo_required or tab == 'location' %}
   <script defer src="{{ url_for('static',filename='location.js', v='19') }}"></script>
   {% endif %}
@@ -21,7 +21,9 @@
   {% endif %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
-  {% if demo %}
+  {% if phone %}
+  <div class="demo-strip"><strong>Customer demo</strong> Test orders only · No real payments</div>
+  {% elif demo %}
   <nav class="demo-strip" aria-label="Demo controls">
     <strong>Demo mode</strong>
     <a href="{{ prefix }}/ops/floor">Floor</a>
