@@ -11,9 +11,9 @@
 </p>
 <p align="center">
   <a href="https://saffron-house-2kro.onrender.com/"><img src="https://img.shields.io/badge/Live%20Demo-66283B?style=for-the-badge&amp;logo=render&amp;logoColor=FFDA93" alt="Live Demo"></a>
-  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.7/SaffronHouse-1.7.apk"><img src="https://img.shields.io/badge/APK%20Download-F1C77C?style=for-the-badge&amp;logo=android&amp;logoColor=49232E" alt="APK Download"></a>
+  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.8/SaffronHouse-1.8.apk"><img src="https://img.shields.io/badge/APK%20Download-F1C77C?style=for-the-badge&amp;logo=android&amp;logoColor=49232E" alt="APK Download"></a>
   <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/latest"><img src="https://img.shields.io/github/v/release/ishantitarmare2-hue/saffron-house?style=for-the-badge&amp;label=Latest%20Release&amp;logo=github&amp;labelColor=49232E&amp;color=F1C77C" alt="Latest release"></a>
-  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.7"><img src="https://img.shields.io/github/downloads/ishantitarmare2-hue/saffron-house/v1.7/SaffronHouse-1.7.apk?displayAssetName=false&amp;style=for-the-badge&amp;label=APK%20Downloads&amp;logo=android&amp;logoColor=3DDC84&amp;labelColor=49232E&amp;color=145746" alt="APK downloads for v1.7"></a>
+  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.8"><img src="https://img.shields.io/github/downloads/ishantitarmare2-hue/saffron-house/v1.8/SaffronHouse-1.8.apk?displayAssetName=false&amp;style=for-the-badge&amp;label=APK%20Downloads&amp;logo=android&amp;logoColor=3DDC84&amp;labelColor=49232E&amp;color=145746" alt="APK downloads for v1.8"></a>
 </p>
 
 Guests scan a table card or [choose a table](https://saffron-house-2kro.onrender.com/customers), customise dishes and follow their order from the kitchen to the table. Staff review each order, coordinate four kitchen stations and confirm the bill in a password-protected workspace. The app serves six tables and works across phones, tablets and desktops.
@@ -87,7 +87,7 @@ Guests can play **Menu Match**, **Tic-Tac-Toe**, **Guess the Dish**, **Kitchen E
 
 ## Android
 
-[**Download Saffron House 1.7 for Android**](https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.7/SaffronHouse-1.7.apk) · [Release notes](https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.7) · Android 6.0 or later · Internet required
+[**Download Saffron House 1.8 for Android**](https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.8/SaffronHouse-1.8.apk) · [Release notes](https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.8) · Android 6.0 or later · Internet required
 
 The APK opens the hosted app in Android WebView. Use **Home** to return to the start page, **Reload** to refresh or **Server** to connect to your own deployment. On iPhone, iPad and desktop, use the [web app](https://saffron-house-2kro.onrender.com/).
 
@@ -97,7 +97,7 @@ The APK opens the hosted app in Android WebView. Use **Home** to return to the s
 <summary>APK verification · SHA-256</summary>
 
 ```text
-b5856a053b74394fd523179ccfeaf873cf644d85c9c2cdd9df57df8db1601c90
+eaaf9cb26dcd911b6f45f4ffcfcd48160fc23eda2d7f11c5d6d635e187657201
 ```
 
 </details>
