@@ -1,6 +1,7 @@
 """Security regressions with a fresh database and synthetic credentials."""
 import json
 import os
+import re
 import secrets
 import tempfile
 import unittest
@@ -8,6 +9,20 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import create_app
+
+
+def issue_code(staff, table=1):
+    with staff.session_transaction() as session:
+        csrf = session["csrf"]
+    page = staff.post(f"/ops/action/table-code/{table}", data={"csrf": csrf}, follow_redirects=True)
+    return re.search(fr'data-table-code="{table}">([0-9]{{8}})<', page.text)[1]
+
+
+def check_in(staff, guest, path, table=1):
+    guest.get(path)
+    with guest.session_transaction() as session:
+        csrf = session["csrf"]
+    return guest.post(path + "/check-in", data=dict(csrf=csrf, code=issue_code(staff, table)))
 
 
 class SecurityTests(unittest.TestCase):
@@ -102,7 +117,9 @@ class SecurityTests(unittest.TestCase):
 
     def test_order_limit_preserves_retries(self):
         path = self.client.get("/m/1").location
-        self.client.get(path)
+        staff = self.app.test_client()
+        self.login(staff)
+        check_in(staff, self.client, path)
         data = dict(csrf=self.csrf(self.client), visit="seating-0", guests=1,
                     cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Mild")]))
         for _ in range(15):
@@ -111,3 +128,85 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(self.client.post(path+"/order", data=data).status_code, 302)
         data["request_id"] = secrets.token_urlsafe(18)
         self.assertEqual(self.client.post(path+"/order", data=data).status_code, 429)
+
+    def test_public_browsing_cannot_submit_or_read_table(self):
+        guest = self.client
+        path = guest.get("/m/1").location
+        page = guest.get(path + "?view=bill")
+        self.assertIn('id="dish-search"', page.text)
+        self.assertIn('id="check-in"', page.text)
+        self.assertNotIn('id="open-basket"', page.text)
+        for action in ("order", "call", "pay", "review", "quiz", "redeem"):
+            self.assertEqual(guest.post(path+"/"+action, data=dict(csrf=self.csrf(guest))).status_code, 403)
+        self.assertEqual(guest.get(path+"/games/standings?seating=seating-0").status_code, 403)
+        self.assertEqual(guest.post("/ops/action/table-code/1", data=dict(csrf=self.csrf(guest))).location,
+                         "/ops/login")
+
+    def test_code_is_single_use_and_bound_to_table(self):
+        staff, guest, other = self.app.test_client(), self.client, self.app.test_client()
+        self.login(staff)
+        path = guest.get("/m/1").location
+        second = guest.get("/m/2").location
+        code = issue_code(staff)
+        for client, url, allowed in [(guest, second, False), (guest, path, True), (other, path, False)]:
+            page = client.get(url)
+            self.assertNotIn(code, page.text)
+            result = client.post(url + "/check-in", data=dict(code=code, csrf=self.csrf(client)), follow_redirects=True)
+            self.assertEqual('id="open-basket"' in result.text, allowed)
+        check_in(staff, other, path)
+        for phone in [guest, other]:
+            self.assertIn('id="open-basket"', phone.get(path).text)
+            self.assertNotIn('id="open-basket"', phone.get(second).text)
+        staff.post("/ops/action/revoke-devices/1", data=dict(csrf=self.csrf(staff)))
+        for phone in [guest, other]:
+            self.assertEqual(phone.post(path+"/order", data=dict(csrf=self.csrf(phone))).status_code, 403)
+
+    def test_codes_expire_and_limit_incorrect_entries(self):
+        staff, guest = self.app.test_client(), self.client
+        self.login(staff)
+        path = guest.get("/m/1").location
+        guest.get(path)
+        def enter(value):
+            return guest.post(path+"/check-in", data=dict(code=value, csrf=self.csrf(guest)), follow_redirects=True)
+        with patch("app.time", return_value=100000):
+            code = issue_code(staff)
+            wrong = "00000000" if code != "00000000" else "11111111"
+            for _ in range(8):
+                guest.post(path+"/check-in", data=dict(code=wrong, csrf=self.csrf(guest)))
+            self.assertIn('id="check-in"', enter(code).text)
+            code = issue_code(staff)
+        with patch("app.time", return_value=100301):
+            self.assertIn('id="check-in"', enter(code).text)
+            check_in(staff, guest, path)
+            self.assertIn('id="open-basket"', guest.get(path).text)
+        with patch("app.time", return_value=107502):
+            self.assertEqual(guest.post(path+"/order", data=dict(csrf=self.csrf(guest))).status_code, 403)
+
+    def test_close_revokes_pending_code_and_previous_guest(self):
+        staff, guest = self.app.test_client(), self.client
+        self.login(staff)
+        path = guest.get("/m/1").location
+        check_in(staff, guest, path)
+        code = issue_code(staff)
+        staff.post("/ops/action/close/1", data=dict(csrf=self.csrf(staff)))
+        issue_code(staff)
+        guest.post(path+"/check-in", data=dict(csrf=self.csrf(guest), code=code))
+        self.assertIn('id="check-in"', guest.get(path).text)
+        self.assertEqual(guest.post(path+"/order", data=dict(csrf=self.csrf(guest))).status_code, 403)
+
+    def test_only_one_simultaneous_claim_succeeds(self):
+        from concurrent.futures import ThreadPoolExecutor
+        staff = self.app.test_client()
+        self.login(staff)
+        path = self.client.get("/m/1").location
+        code = issue_code(staff)
+        phones = [self.app.test_client(), self.app.test_client()]
+        for phone in phones:
+            phone.get(path)
+
+        def claim(phone):
+            phone.post(path + "/check-in", data=dict(code=code, csrf=self.csrf(phone)))
+            return 'id="open-basket"' in phone.get(path).text
+
+        with ThreadPoolExecutor(2) as pool:
+            self.assertEqual(sum(pool.map(claim, phones)), 1)

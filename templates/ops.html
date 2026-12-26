@@ -107,7 +107,7 @@
           <div class="row">
             <div>
               <h2>Dining room</h2>
-              <p class="floor-sub">Live status across all {{ tables|length }} tables</p>
+              <p class="floor-sub">Give each seated guest a code in person. Codes work once within 5 minutes. Access lasts up to 2 hours. Close the table when guests leave.</p>
             </div>
             <div class="floor-legend" aria-label="Table legend">
               <span class="legend-item"><i class="dot available"></i>Free</span>
@@ -128,7 +128,19 @@
               <article class="table-spot {{ 'attention' if table.waiting or table.new_orders else 'occupied' if table.visit_id else 'available' }}">
                 <div class="table-icon{{ ' dispatch-target' if dispatch and dispatch.table_id == table.id else '' }}"><span>T{{ '%02d'|format(table.id) }}</span></div>
                 <strong class="table-state">{{ state_label }}</strong>
+                {% set gate = access.get(table.visit_id) %}
+                {% if gate and gate.code %}
+                <div class="stack">
+                  <small>One-time code</small>
+                  <strong data-table-code="{{ table.id }}">{{ gate.code }}</strong>
+                </div>
+                {% endif %}
+                {% if gate %}<small>{{ gate.devices }} verified {{ 'phone' if gate.devices == 1 else 'phones' }}</small>{% endif %}
+                {{ staff_action('table-code',table.id,'Replace code' if gate and gate.code else 'Get code','button primary compact') }}
                 <div class="table-spot-links">
+                  {% if gate and (gate.devices or gate.code) %}
+                  {{ staff_action('revoke-devices',table.visit_id,'Revoke access','text-button') }}
+                  {% endif %}
                   <a href="{{ links[table.id] }}">Guest menu</a>
                   {% if table.visit_id %}{{ staff_action('close',table.visit_id,'Close table','text-button') }}{% endif %}
                 </div>
