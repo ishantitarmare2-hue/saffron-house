@@ -5,14 +5,14 @@
 {% block content %}
 <main class="entry-shell entry-shell-narrow">
   <div class="entry-topbar">
-    <a class="back-pill" href="{{ url_for('home') }}">{{ icon('arrow-left') }}<span>Restaurant home</span></a>
+    <a class="back-pill" href="{{ url_for('floor') if demo else url_for('home') }}">{{ icon('arrow-left') }}<span>{{ 'Demo floor' if demo else 'Restaurant home' }}</span></a>
     <span class="brand-inline"><img class="brand-mark small" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt=""> Saffron House</span>
   </div>
 
   <header class="entry-hero compact">
     <p class="eyebrow">Table Selection</p>
     <h1>Choose your table</h1>
-    <p class="entry-lead">Choose your table to browse the menu. Ask your server for a one-time code on each phone to order and see the shared bill.</p>
+    <p class="entry-lead">{% if demo %}Choose a demo table. Get a test code from the demo floor if needed.{% else %}Choose your table to browse the menu. Ask your server for a one-time code on each phone to order and see the shared bill.{% endif %}</p>
   </header>
 
   {{ alerts() }}

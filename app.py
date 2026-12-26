@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from json import dumps, loads
 from time import monotonic, time
-from threading import BoundedSemaphore
+from threading import BoundedSemaphore, Lock
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from table_codes import qr_svg, wifi_svg
@@ -301,7 +301,7 @@ CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY, visit_id INTEGER NOT NU
 CREATE UNIQUE INDEX IF NOT EXISTS active_call ON calls(visit_id,reason) WHERE arrived IS NULL;
 CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id),
     part INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, confirmed INTEGER,
-    UNIQUE(visit_id, part));
+    payer TEXT NOT NULL DEFAULT '', UNIQUE(visit_id, part));
 CREATE TABLE IF NOT EXISTS tips(visit_id INTEGER PRIMARY KEY REFERENCES visits(id), percent INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS order_members(order_id INTEGER PRIMARY KEY REFERENCES orders(id),
@@ -408,8 +408,16 @@ def create_app(database=None, announce=False):
             app.config["TRUSTED_HOSTS"] = [host for host in hosts if host]
 
     postgres_url = os.environ.get("DATABASE_URL") if database is None else None
+    # The Render service runs a single threaded-pool Waitress process. Each demo
+    # has a private in-memory database. Never fall back to live data on expiry.
+    demos = {}
+    demo_lock = Lock()
+    demo_views = {"customers", "guest", "guest_action", "game_standings", "floor",
+                  "staff_action", "payment_desk", "receipt", "reward_desk", "exit_demo"}
 
     def db():
+        if g.get("demo"):
+            return g.practice_db
         if postgres_url and "db" not in g:
             from postgres_store import PostgresStore
             g.db = PostgresStore(postgres_url)
@@ -423,6 +431,8 @@ def create_app(database=None, announce=False):
 
     @app.teardown_appcontext
     def close_db(_error):
+        if g.pop("demo_locked", False):
+            demo_lock.release()
         connection = g.pop("db", None)
         if connection is not None:
             connection.close()
@@ -436,7 +446,7 @@ def create_app(database=None, announce=False):
     @contextmanager
     def write():
         connection = db()
-        if postgres_url:
+        if postgres_url and not g.get("demo"):
             connection.execute("BEGIN")
             # Serialize check-then-write operations across restaurant workers.
             connection.execute("SELECT pg_advisory_xact_lock(713592)")
@@ -473,11 +483,17 @@ def create_app(database=None, announce=False):
     def csrf_token():
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(24)
+        if g.get("demo"):
+            return digest(session["csrf"] + g.demo)
         return session["csrf"]
 
     def end_staff_session():
         token = session.pop("staff_token", None)
         if token:
+            with demo_lock:
+                previous = demos.pop(digest(token), None)
+                if previous:
+                    previous[1].close()
             db().execute("DELETE FROM staff_sessions WHERE digest=?", (digest(token),))
         for field in ("staff", "staff_version", "upgrade_password"):
             session.pop(field, None)
@@ -495,16 +511,19 @@ def create_app(database=None, announce=False):
 
     @app.before_request
     def protect():
+        demo_id = (request.view_args or {}).pop("demo_id", None)
         if request.method == "POST":
             expected = session.get("csrf")
+            if demo_id and expected:
+                expected = digest(expected + demo_id)
             supplied = request.form.get("csrf", "")
             if not expected or not supplied.isascii() or not secrets.compare_digest(supplied, expected):
                 abort(400, "This form expired. Reload the page and try again.")
             if any("\x00" in v for _, v in request.form.items(multi=True)):
                 abort(400)
-        if request.endpoint in ("home", "customers", "guest", "guest_action", "login"):
+        if not demo_id and request.endpoint in ("home", "customers", "guest", "guest_action", "login"):
             end_staff_session()
-        if request.endpoint not in (None, "static", "home", "customers", "guest", "guest_action",
+        if demo_id or request.endpoint not in (None, "static", "home", "customers", "guest", "guest_action",
                                     "game_standings", "login", "forgot_password", "reset_staff_password"):
             now = int(time())
             token = session.get("staff_token")
@@ -518,6 +537,49 @@ def create_app(database=None, announce=False):
                 db().execute("UPDATE staff_sessions SET last_seen=? WHERE digest=?", (now, key))
             if session.get("upgrade_password") and request.endpoint not in ("change_password", "logout"):
                 return redirect(url_for("change_password"))
+            if demo_id or request.endpoint == "start_demo":
+                close_db(None)
+                demo_lock.acquire()
+                g.demo_locked = True
+                for owner, (_, connection, expiry) in list(demos.items()):
+                    if expiry <= now or (owner == key and not demo_id):
+                        demos.pop(owner)
+                        connection.close()
+                if not demo_id:
+                    if len(demos) >= 8:
+                        abort(503, "All demo spaces are busy. Try again later.")
+                    demo_id = secrets.token_urlsafe(16)
+                    connection = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+                    connection.row_factory = sqlite3.Row
+                    connection.execute("PRAGMA foreign_keys=ON")
+                    connection.executescript(SCHEMA)
+                    connection.executemany("INSERT INTO tables VALUES(?,?)",
+                                           [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
+                elif key not in demos or demos[key][0] != demo_id:
+                    flash("Demo expired. Start a new demo from Floor overview.")
+                    return redirect(url_for("floor"))
+                else:
+                    connection = demos[key][1]
+                demos[key] = (demo_id, connection, now + 1800)
+                g.demo = demo_id
+                g.practice_db = connection
+
+    @app.url_defaults
+    def demo_urls(endpoint, values):
+        if endpoint in demo_views and g.get("demo"):
+            values["demo_id"] = g.demo
+
+    @app.post("/ops/demo")
+    def start_demo():
+        return staff_action("table-code", 1)
+
+    def exit_demo():
+        demos.pop(digest(session["staff_token"]))[1].close()
+        g.pop("demo")
+        flash("Demo ended. Test data cleared.")
+        return redirect(url_for("floor"))
+
+    app.add_url_rule("/demo/<demo_id>/exit", view_func=exit_demo, methods=["POST"])
 
     @app.after_request
     def headers(response):
@@ -526,7 +588,7 @@ def create_app(database=None, announce=False):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        geo = "(self)" if request.endpoint in ("guest", "location_settings") else "()"
+        geo = "(self)" if not g.get("demo") and request.endpoint in ("guest", "location_settings") else "()"
         response.headers["Permissions-Policy"] = f"camera=(), microphone=(), geolocation={geo}"
         if app.config["SESSION_COOKIE_SECURE"]:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
@@ -535,7 +597,8 @@ def create_app(database=None, announce=False):
 
     @app.context_processor
     def globals_for_templates():
-        return dict(csrf_token=csrf_token, stations=STATIONS, methods=METHODS, reasons=REASONS, now=int(time()))
+        return dict(csrf_token=csrf_token, stations=STATIONS, methods=METHODS, reasons=REASONS, now=int(time()),
+                    demo=g.get("demo"), prefix="/demo/" + g.demo if g.get("demo") else "")
 
     @app.template_filter("money")
     def money(value):
@@ -597,6 +660,8 @@ def create_app(database=None, announce=False):
         return None
 
     def require_location():
+        if g.get("demo") and db() is g.practice_db:
+            return
         zone = dining_zone()
         if not zone:
             abort(403, "Ordering paused. Staff must confirm the restaurant location first.")
@@ -941,7 +1006,10 @@ def create_app(database=None, announce=False):
         question = QUIZ[len(answers)] if len(answers) < len(QUIZ) else None
         return render_template(
             "guest.html", table=table, token=token, seating=seating, menu_sections=MENU_SECTIONS, dish_photos=DISH_PHOTOS,
-            geo_required=dining_zone() is not None,
+            geo_required=not g.get("demo") and dining_zone() is not None,
+            demo_code=one("""SELECT code FROM table_codes c JOIN visits v ON v.id=c.visit_id
+                             WHERE v.table_id=? AND v.closed IS NULL AND c.expires>? AND c.failures<8""",
+                          (table["id"], int(time()))) if g.get("demo") and not visit else None,
             visit=visit, orders=orders, bill=bill,
             calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
@@ -1355,7 +1423,7 @@ def create_app(database=None, announce=False):
                     tab = "payments"
                 conn.execute("UPDATE payments SET confirmed=? WHERE id=? AND confirmed IS NULL AND visit_id IN (SELECT id FROM visits WHERE closed IS NULL)", (stamp, identifier))
             elif action == "table-code":
-                if not dining_zone():
+                if not g.get("demo") and not dining_zone():
                     return redirect(url_for("location_settings"))
                 table = one("SELECT id FROM tables WHERE id=?", (identifier,))
                 if not table:
@@ -1391,7 +1459,17 @@ def create_app(database=None, announce=False):
             else:
                 flash(f"Reward #{identifier} rejected. {order['redeemed']} points returned to the customer.")
             return redirect(destination)
-        return redirect(f"/ops/{tab}")
+        if g.get("demo") and action == "table-code":
+            return redirect(url_for("customers", table_id=identifier))
+        prefix = "/demo/" + g.demo if g.get("demo") else ""
+        return redirect(f"{prefix}/ops/{tab}")
+
+    # Mirror only service routes. Credentials, location, Wi-Fi and QR settings
+    # are deliberately absent from the demo namespace.
+    for rule in list(app.url_map.iter_rules()):
+        if rule.endpoint in demo_views and rule.endpoint != "exit_demo" and rule.rule != "/ops/tables":
+            app.add_url_rule("/demo/<demo_id>" + rule.rule, rule.endpoint,
+                             app.view_functions[rule.endpoint], methods=rule.methods - {"OPTIONS", "HEAD"})
 
     @app.cli.command("reset-password")
     def reset_password():

@@ -13,7 +13,7 @@
       <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
       <div>
         <h1>Saffron House</h1>
-        <p class="eyebrow">Dining receipt · #{{ payment.id }}</p>
+        <p class="eyebrow">{{ 'DEMO · No payment collected' if demo else 'Dining receipt' }} · #{{ payment.id }}</p>
       </div>
     </div>
     <div class="receipt-meta">

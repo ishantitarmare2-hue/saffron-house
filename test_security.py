@@ -63,6 +63,58 @@ class SecurityTests(unittest.TestCase):
         return client.post("/ops/login", data={"csrf": self.csrf(client),
                                                "password": password or self.password})
 
+    def test_demo_full_service_isolated_from_live(self):
+        set_zone(self.db, None)
+        c = self.client
+        self.login(c)
+        live = self.csrf(c)
+        self.assertIn("Start demo", c.get("/ops/floor").text)
+        menu = c.post("/ops/demo", data=dict(csrf=live), follow_redirects=True)
+        path = menu.request.path
+        self.assertTrue(path.startswith("/demo/"), path)
+        prefix = path.split("/t/")[0]
+        self.assertNotIn("location.js", menu.text)
+        self.assertIn('action="' + path + '/check-in"', menu.text)
+        code = re.search(r'name="code" value="(\d{8})"', menu.text)[1]
+        csrf = re.search(r'name="csrf" value="([^"]+)"', menu.text)[1]
+        self.assertNotEqual(csrf, live)
+        self.assertEqual(c.post("/ops/action/close/1", data=dict(csrf=csrf)).status_code, 400)
+        other = self.app.test_client()
+        self.assertEqual(other.get(path).location, "/ops/login")
+        self.login(other)
+        self.assertNotIn(code, other.get(path).text)
+        self.assertEqual(c.get(prefix+"/ops/location").status_code, 404)
+
+        def post(url, **values):
+            r = c.post(url, data=dict(csrf=csrf, **values))
+            self.assertEqual(r.status_code, 302, r.text[:250])
+            self.assertTrue(r.location.startswith(prefix+"/"), r.location)
+            return c.get(r.location).text
+
+        self.assertIn('id="open-basket"', post(path+"/check-in", code=code))
+        post(path+"/order", visit="1", guests=2, request_id=secrets.token_urlsafe(),
+             cart=json.dumps([dict(id=1, qty=2, size="Full", spice="Mild", notes="Demo test")]))
+        for page in ("floor", "orders", "kitchen", "payments", "rewards"):
+            html = c.get(prefix+"/ops/"+page).text
+            self.assertIn('class="demo-strip"', html)
+            self.assertNotIn('action="/ops/action/', html)
+        self.assertIn("Demo test", c.get(prefix+"/ops/orders").text)
+        actions = prefix + "/ops/action/"
+        post(actions+"send/1")
+        for status in ("Queued", "Preparing"):
+            post(actions+"ticket/1", station=restaurant.MENU[1][6], current=status)
+        post(actions+"serve/1")
+        post(path+"/pay", visit="1", split=1, method="Cash", payer="Demo guest")
+        post(actions+"confirm/1", source="payments")
+        self.assertIn("DEMO · No payment collected", c.get(prefix+"/ops/payments/1/receipt").text)
+        post(actions+"close/1")
+        self.assertEqual(c.post(prefix+"/exit", data=dict(csrf=csrf)).location, "/ops/floor")
+        self.assertNotIn("demo-strip", c.get(path).text)
+        self.assertIn("Ordering paused", c.get("/ops/floor").text)
+        with closing(sqlite3.connect(self.db)) as conn:
+            for table in ("orders", "visits", "payments", "table_codes", "table_devices"):
+                self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
+
     def test_form_requires_session_and_valid_token(self):
         for value in ["", "~", "invalid", "é"]:
             self.assertEqual(self.client.post("/ops/login", data={"csrf": value}).status_code, 400)
