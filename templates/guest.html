@@ -8,13 +8,13 @@
 {% set active_calls = calls|rejectattr('arrived')|list|length %}
 <header class="guest-header">
   <div class="guest-width topbar">
-    <a class="brand" aria-label="Saffron House home" href="{{ url_for('floor') if demo else url_for('home') }}">
+    <a class="brand" aria-label="Saffron House home" href="{{ url_for('guest',token=token) if phone else url_for('floor') if demo else url_for('home') }}">
       <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
       <span class="brand-text">Saffron House<small>Dine-in experience</small></span>
     </a>
     <div class="topbar-actions">
       <span class="table-tag"><i class="live-dot" aria-hidden="true"></i>Table {{ '%02d'|format(table.id) }}</span>
-      <a class="icon-pill" href="{{ url_for('floor') if demo else url_for('home') }}" aria-label="Back to restaurant home" title="{{ 'Demo floor' if demo else 'Restaurant home' }}">{{ icon('home') }}</a>
+      {% if not phone %}<a class="icon-pill" href="{{ url_for('floor') if demo else url_for('home') }}" aria-label="Back to restaurant home" title="{{ 'Demo floor' if demo else 'Restaurant home' }}">{{ icon('home') }}</a>{% endif %}
     </div>
   </div>
 </header>

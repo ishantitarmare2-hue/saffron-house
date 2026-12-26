@@ -413,7 +413,8 @@ def create_app(database=None, announce=False):
     demos = {}
     demo_lock = Lock()
     demo_views = {"customers", "guest", "guest_action", "game_standings", "floor",
-                  "staff_action", "payment_desk", "receipt", "reward_desk", "exit_demo"}
+                  "staff_action", "payment_desk", "receipt", "reward_desk", "exit_demo",
+                  "phone_qr", "pair_phone", "join_phone"}
 
     def db():
         if g.get("demo"):
@@ -521,6 +522,10 @@ def create_app(database=None, announce=False):
                 abort(400, "This form expired. Reload the page and try again.")
             if any("\x00" in v for _, v in request.form.items(multi=True)):
                 abort(400)
+        if demo_id and (request.endpoint == "join_phone" or (
+                session.get("paired_demo") == demo_id and
+                request.endpoint in ("guest", "guest_action", "game_standings"))):
+            return open_phone_demo(demo_id)
         if not demo_id and request.endpoint in ("home", "customers", "guest", "guest_action", "login"):
             end_staff_session()
         if demo_id or request.endpoint not in (None, "static", "home", "customers", "guest", "guest_action",
@@ -553,6 +558,8 @@ def create_app(database=None, announce=False):
                     connection.row_factory = sqlite3.Row
                     connection.execute("PRAGMA foreign_keys=ON")
                     connection.executescript(SCHEMA)
+                    connection.execute("""CREATE TABLE phone_invite(
+                        token TEXT PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id), expires INTEGER)""")
                     connection.executemany("INSERT INTO tables VALUES(?,?)",
                                            [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
                 elif key not in demos or demos[key][0] != demo_id:
@@ -571,7 +578,78 @@ def create_app(database=None, announce=False):
 
     @app.post("/ops/demo")
     def start_demo():
+        if request.form.get("mode") == "phone":
+            return pair_phone(1)
         return staff_action("table-code", 1)
+
+    def open_phone_demo(demo_id):
+        # Never give the phone the owner's session or extend the owner's timeout.
+        with demo_lock:
+            owner = next((key for key, entry in demos.items() if entry[0] == demo_id), None)
+        now = int(time())
+        if not owner or not one("""SELECT 1 FROM staff_sessions
+                WHERE digest=? AND expires>? AND last_seen>?""", (owner, now, now - 1800)):
+            abort(410, "This demo ended. Ask staff for a new QR code.")
+        close_db(None)
+        demo_lock.acquire()
+        g.demo_locked = True
+        entry = demos.get(owner)
+        if not entry or entry[0] != demo_id or entry[2] <= time():
+            abort(410, "This demo ended. Ask staff for a new QR code.")
+        g.demo, g.practice_db, g.phone = demo_id, entry[1], True
+        if request.endpoint != "join_phone":
+            table = table_by_token(request.view_args["token"])
+            if not admitted_visit(table):
+                abort(410, "Table access ended. Scan a new demo QR code.")
+            if request.endpoint == "guest_action" and request.view_args["action"] == "check-in":
+                abort(403)
+
+    @app.post("/demo/<demo_id>/pair/<int:identifier>")
+    def pair_phone(identifier):
+        with write() as conn:
+            table = one("SELECT id FROM tables WHERE id=?", (identifier,))
+            if not table:
+                abort(404)
+            visit = visit_for(table, create=True)
+            conn.execute("DELETE FROM phone_invite")
+            conn.execute("INSERT INTO phone_invite VALUES(?,?,?)",
+                         (secrets.token_urlsafe(16), visit["id"], int(time()) + 300))
+        return redirect(url_for("floor"))
+
+    def phone_invite():
+        return one("""SELECT i.token, i.visit_id, v.table_id, t.token AS menu
+                      FROM phone_invite i JOIN visits v ON v.id=i.visit_id
+                      JOIN tables t ON t.id=v.table_id
+                      WHERE i.expires>? AND v.closed IS NULL""", (int(time()),))
+
+    def phone_link(invite):
+        origin = guest_origin() or request.host_url.rstrip("/")
+        return origin + url_for("join_phone", invitation=invite["token"])
+
+    @app.get("/demo/<demo_id>/phone.svg")
+    def phone_qr():
+        invite = phone_invite()
+        if not invite or request.args.get("v") != invite["token"]:
+            abort(410)
+        return Response(qr_svg(phone_link(invite)), mimetype="image/svg+xml")
+
+    @app.route("/demo/<demo_id>/join/<invitation>", methods=["GET", "POST"])
+    def join_phone(invitation):
+        invite = phone_invite()
+        if not invite or invite["token"] != invitation:
+            abort(410, "This link has expired or was already used. Ask staff for a new demo QR code.")
+        if request.method == "GET":
+            return render_template("join_phone.html", table=invite["table_id"])
+        if session.get("staff_token") and digest(session["staff_token"]) in demos and (
+                demos[digest(session["staff_token"])][0] == g.demo):
+            abort(400, "Open this link on a separate phone or browser.")
+        with write() as conn:
+            conn.execute("DELETE FROM phone_invite")
+            conn.execute("""INSERT INTO table_devices(device,visit_id,expires) VALUES(?,?,?)
+                            ON CONFLICT(device) DO UPDATE SET visit_id=excluded.visit_id, expires=excluded.expires""",
+                         (digest(member_id()), invite["visit_id"], int(time()) + 7200))
+        session["paired_demo"] = g.demo
+        return redirect(url_for("guest", token=invite["menu"]))
 
     def exit_demo():
         demos.pop(digest(session["staff_token"]))[1].close()
@@ -598,7 +676,7 @@ def create_app(database=None, announce=False):
     @app.context_processor
     def globals_for_templates():
         return dict(csrf_token=csrf_token, stations=STATIONS, methods=METHODS, reasons=REASONS, now=int(time()),
-                    demo=g.get("demo"), prefix="/demo/" + g.demo if g.get("demo") else "")
+                    demo=g.get("demo"), phone=g.get("phone"), prefix="/demo/" + g.demo if g.get("demo") else "")
 
     @app.template_filter("money")
     def money(value):
@@ -1362,7 +1440,9 @@ def create_app(database=None, announce=False):
                 (SELECT COUNT(*) FROM table_devices d WHERE d.visit_id=v.id AND d.expires>?) AS devices
                 FROM visits v LEFT JOIN table_codes c ON c.visit_id=v.id AND c.expires>? AND c.failures<8
                 WHERE v.closed IS NULL""", (stamp, stamp))}
+        invite = phone_invite() if g.get("demo") and tab == "floor" else None
         return render_template("ops.html", tab=tab, tables=tables, access=access, orders=orders, calls=calls, dish_photos=DISH_PHOTOS,
+                               invite=invite, join_url=phone_link(invite) if invite else None,
                                zone=dining_zone() if tab == "floor" else None,
                                payments=payments, reviews=reviews, sales=sales, count=count, links=links, wifi=guest_wifi() if tab == "tables" else None, guest_origin=origin, stamp=stamp, dispatch=dispatch)
 
@@ -1436,6 +1516,8 @@ def create_app(database=None, announce=False):
                                 ON CONFLICT(visit_id) DO UPDATE SET code=excluded.code,
                                 expires=excluded.expires, failures=0""", (visit["id"], code, stamp + 300))
             elif action == "revoke-devices":
+                if g.get("demo"):
+                    conn.execute("DELETE FROM phone_invite WHERE visit_id=?", (identifier,))
                 conn.execute("DELETE FROM table_devices WHERE visit_id=?", (identifier,))
                 conn.execute("DELETE FROM table_codes WHERE visit_id=?", (identifier,))
                 flash("Ordering access removed. The bill and orders are unchanged.")
@@ -1467,7 +1549,7 @@ def create_app(database=None, announce=False):
     # Mirror only service routes. Credentials, location, Wi-Fi and QR settings
     # are deliberately absent from the demo namespace.
     for rule in list(app.url_map.iter_rules()):
-        if rule.endpoint in demo_views and rule.endpoint != "exit_demo" and rule.rule != "/ops/tables":
+        if rule.endpoint in demo_views and not rule.rule.startswith("/demo/") and rule.rule != "/ops/tables":
             app.add_url_rule("/demo/<demo_id>" + rule.rule, rule.endpoint,
                              app.view_functions[rule.endpoint], methods=rule.methods - {"OPTIONS", "HEAD"})
 

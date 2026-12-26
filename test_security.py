@@ -115,6 +115,66 @@ class SecurityTests(unittest.TestCase):
             for table in ("orders", "visits", "payments", "table_codes", "table_devices"):
                 self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
 
+    @patch.dict(os.environ, RESTAURANT_PUBLIC_URL="https://saffron-house-2kro.onrender.com")
+    def test_two_device_demo(self):
+        set_zone(self.db, None)
+        staff, phone = self.client, self.app.test_client()
+        self.login(staff)
+        floor = staff.post("/ops/demo", data=dict(csrf=self.csrf(staff), mode="phone"),
+                           follow_redirects=True)
+        prefix = floor.request.path.split("/ops/")[0]
+        def form_token(page):
+            return re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+        def invitation(page):
+            return re.search(r'readonly value="https://[^/]+(/demo/[^"]+/join/[^"]+)"', page.text)[1]
+        link = invitation(floor)
+        csrf = form_token(floor)
+        qr = re.search('src="([^"]+phone.svg[^"]+)"', floor.text)[1]
+        self.assertEqual(staff.get(qr).text, restaurant.qr_svg(os.environ["RESTAURANT_PUBLIC_URL"]+link))
+        self.assertEqual(phone.get(qr).location, "/ops/login")
+        with patch("app.time", return_value=time()+305):
+            self.assertEqual(phone.get(link).status_code, 410)
+        replacement = staff.post(prefix+"/pair/2", data=dict(csrf=csrf), follow_redirects=True)
+        self.assertEqual(phone.get(link).status_code, 410)
+        link = invitation(replacement)
+        join = phone.get(link)
+        self.assertIn("Table 02", join.text)
+        token = form_token(join)
+        self.assertEqual(phone.post(link).status_code, 400)
+        menu = phone.post(link, data=dict(csrf=token), follow_redirects=True)
+        path = menu.request.path
+        self.assertIn('id="open-basket"', menu.text)
+        self.assertNotIn("location.js", menu.text)
+        self.assertNotIn("/ops/", menu.text)
+        self.assertEqual(self.app.test_client().get(link).status_code, 410)
+        self.assertEqual(phone.get(prefix+"/ops/orders").location, "/ops/login")
+        self.assertEqual(phone.post(prefix+"/exit", data=dict(csrf=token)).location, "/ops/login")
+        first = staff.get(prefix+"/m/1").location
+        self.assertEqual(phone.get(first).status_code, 410)
+        order = dict(csrf=token, visit="2", guests=1, request_id=secrets.token_urlsafe(),
+                     cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Hot", notes="Phone demo")]))
+        self.assertEqual(phone.post(path+"/order", data=order).status_code, 302)
+        self.assertIn("Phone demo", staff.get(prefix+"/ops/orders").text)
+        self.assertNotIn("Phone demo", staff.get("/ops/orders").text)
+        def action(name, **values):
+            self.assertEqual(staff.post(prefix+"/ops/action/"+name, data=dict(csrf=csrf, **values)).status_code, 302)
+        action("send/1")
+        for status in ("Queued", "Preparing"):
+            action("ticket/1", station=restaurant.MENU[1][6], current=status)
+        action("serve/1")
+        self.assertIn("Phone demo", phone.get(path+"?view=bill").text)
+        self.assertEqual(phone.post(path+"/pay", data=dict(csrf=token, visit="2", split=1,
+                                                           method="UPI", payer="Phone guest")).status_code, 302)
+        self.assertIn("Phone guest", staff.get(prefix+"/ops/payments").text)
+        action("confirm/1", source="payments")
+        action("revoke-devices/2")
+        self.assertEqual(phone.post(path+"/order", data=order).status_code, 410)
+        new_link = invitation(staff.post(prefix+"/pair/1", data=dict(csrf=csrf), follow_redirects=True))
+        staff.post(prefix+"/exit", data=dict(csrf=csrf))
+        self.assertEqual(phone.get(new_link).status_code, 410)
+        self.assertEqual(phone.get(path).status_code, 410)
+        self.assertIn("Ordering paused", staff.get("/ops/floor").text)
+
     def test_form_requires_session_and_valid_token(self):
         for value in ["", "~", "invalid", "é"]:
             self.assertEqual(self.client.post("/ops/login", data={"csrf": value}).status_code, 400)
