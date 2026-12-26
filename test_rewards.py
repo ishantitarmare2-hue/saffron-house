@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import create_app, QUIZ, MENU, REWARDS
-from test_security import check_in
+from test_security import check_in, at_table, set_zone
 
 
 class TestGameRewards(unittest.TestCase):
@@ -18,6 +18,7 @@ class TestGameRewards(unittest.TestCase):
         self.password = password
         with patch.dict(os.environ, RESTAURANT_PASSWORD=password):
             app = create_app(Path(temp.name) / 'test.db')
+        set_zone(Path(temp.name) / 'test.db')
         app.testing = True
         self.c = app.test_client()
         self.staff = app.test_client()
@@ -70,7 +71,7 @@ class TestGameRewards(unittest.TestCase):
     def redeem(self, item, request_id=None, status=302):
         data = dict(csrf=self.csrf, visit='seating-0', reward=item,
                     request_id=request_id or secrets.token_urlsafe(), cost=0)
-        r = self.c.post(self.url+'/redeem', data=data)
+        r = self.c.post(self.url+'/redeem', data={**data, **at_table()})
         self.assertEqual(r.status_code, status)
         if status == 302:
             self.assertIn('view=orders', r.location)
@@ -100,7 +101,7 @@ class TestGameRewards(unittest.TestCase):
 
     def test_catalog_and_payment_lock(self):
         cart = [dict(id=5, qty=20, size='Regular', spice='Mild')]
-        r = self.c.post(self.url+'/order', data=dict(csrf=self.csrf, visit='seating-0', guests=4,
+        r = self.c.post(self.url+'/order', data=dict(**at_table(), csrf=self.csrf, visit='seating-0', guests=4,
             request_id=secrets.token_urlsafe(), cart=json.dumps(cart)))
         self.assertEqual(r.status_code,302)
         self.action('send',1)

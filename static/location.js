@@ -22,15 +22,19 @@
   const setup = document.getElementById("locate-restaurant");
   if (setup) {
     const status = document.getElementById("position-info");
-    setup.addEventListener("click", () => locate(status, ({coords}) => {
-      if (coords.accuracy > 20) {
-        status.textContent = "Location is too imprecise. Retry or enter the coordinates from a map pin.";
-        return;
-      }
-      setup.form.elements.latitude.value = coords.latitude.toFixed(7);
-      setup.form.elements.longitude.value = coords.longitude.toFixed(7);
-      status.textContent = "Estimated accuracy ±" + Math.ceil(coords.accuracy) + " m. Check the pin before saving.";
-    }));
+    const save = setup.form.querySelector("button.primary");
+    setup.addEventListener("click", () => {
+      setup.disabled = save.disabled = true;
+      locate(status, ({coords}) => {
+        if (coords.accuracy > 20) {
+          status.textContent = "No changes saved. Accuracy is ±" + Math.ceil(coords.accuracy) + " m. Retry with precise GPS (20 m or better) or enter a map pin manually.";
+          return;
+        }
+        setup.form.elements.latitude.value = coords.latitude.toFixed(7);
+        setup.form.elements.longitude.value = coords.longitude.toFixed(7);
+        status.textContent = "Estimated accuracy ±" + Math.ceil(coords.accuracy) + " m. Pin filled only. Enter the staff password and press Save and enforce location.";
+      }, () => { setup.disabled = save.disabled = false; });
+    });
     return;
   }
 

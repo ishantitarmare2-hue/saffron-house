@@ -63,15 +63,25 @@
     <section class="panel password-panel stack">
       <p class="eyebrow">Dine-in security</p>
       <h2>{{ 'Location checks active' if zone else 'Set your dining area' }}</h2>
-      <p>{% if zone %}Current radius is {{ zone.radius }} metres.{% else %}Only table codes are active until you save a location.{% endif %}
-        Check-in, ordering and reward redemption require a fresh location inside the circle once enabled.</p>
-      <form class="stack" method="post">
+      <p>{% if zone %}Current radius is {{ zone.radius }} metres.{% else %}Ordering paused until a location is saved.{% endif %}
+        Check-in, ordering and reward redemption require a fresh location inside the circle.</p>
+      {% if zone and zone.saved_at %}<p class="notice">Verified database record · {{ zone.saved_at }}</p>{% endif %}
+      {% if save_error %}<p class="notice" role="alert">Save unconfirmed. {{ save_error }}</p>{% endif %}
+      <details {% if simulation %}open{% endif %}>
+        <summary>Test without a restaurant</summary>
+        <p>Try a sample 40 m radius without sharing your location, changing settings or placing orders.</p>
+        <a class="button outline" href="{{ url_for('location_settings', test=1) }}">Run location test</a>
+        {% if simulation %}
+        <ul>{% for label, allowed in simulation %}<li>{{ label }} · <strong>{{ 'Allowed' if allowed else 'Blocked' }}</strong></li>{% endfor %}</ul>
+        {% endif %}
+      </details>
+      <form class="stack" method="post" action="{{ url_for('location_settings') }}">
         {{ csrf() }}
         <button type="button" id="locate-restaurant" class="button outline">Use my current location</button>
         <p id="position-info" role="status">Use this button only at the centre of your dining room, or enter the coordinates from your map pin.</p>
-        <label>Latitude<input type="number" step="any" min="-90" max="90" name="latitude" value="{{ zone.latitude if zone else '' }}" required></label>
-        <label>Longitude<input type="number" step="any" min="-180" max="180" name="longitude" value="{{ zone.longitude if zone else '' }}" required></label>
-        <label>Radius in metres (10–100)<input type="number" name="radius" min="10" max="100" value="{{ zone.radius if zone else 40 }}" required></label>
+        <label>Latitude<input type="number" step="any" min="-90" max="90" name="latitude" value="{{ request.form.get('latitude', zone.latitude if zone else '') }}" required></label>
+        <label>Longitude<input type="number" step="any" min="-180" max="180" name="longitude" value="{{ request.form.get('longitude', zone.longitude if zone else '') }}" required></label>
+        <label>Radius in metres (10–100)<input type="number" name="radius" min="10" max="100" value="{{ request.form.get('radius', zone.radius if zone else 40) }}" required></label>
         <label>Staff password<input type="password" name="current_password" autocomplete="current-password" required></label>
         <p>Saving disconnects all guest phones and cancels unused codes. Orders and bills stay open.</p>
         <button class="button primary">Save and enforce location</button>
@@ -100,7 +110,7 @@
       </form>
     </section>
     {% elif tab == 'floor' %}
-    <p class="notice"><a href="{{ url_for('location_settings') }}">{{ 'Location checks active · ' ~ zone.radius ~ ' m' if zone else 'Location checks off · Set restaurant location' }}</a></p>
+    <p class="notice"><a href="{{ url_for('location_settings') }}">{{ 'Location checks active · ' ~ zone.radius ~ ' m' if zone else 'Ordering paused · Set restaurant location' }}</a></p>
     <div data-live class="stack ops-stack">
       <div class="metrics">
         <article class="panel metric-card">
@@ -148,14 +158,14 @@
                 <div class="table-icon{{ ' dispatch-target' if dispatch and dispatch.table_id == table.id else '' }}"><span>T{{ '%02d'|format(table.id) }}</span></div>
                 <strong class="table-state">{{ state_label }}</strong>
                 {% set gate = access.get(table.visit_id) %}
-                {% if gate and gate.code %}
+                {% if zone and gate and gate.code %}
                 <div class="stack">
                   <small>One-time code</small>
                   <strong data-table-code="{{ table.id }}">{{ gate.code }}</strong>
                 </div>
                 {% endif %}
                 {% if gate %}<small>{{ gate.devices }} verified {{ 'phone' if gate.devices == 1 else 'phones' }}</small>{% endif %}
-                {{ staff_action('table-code',table.id,'Replace code' if gate and gate.code else 'Get code','button primary compact') }}
+                {% if zone %}{{ staff_action('table-code',table.id,'Replace code' if gate and gate.code else 'Get code','button primary compact') }}{% endif %}
                 <div class="table-spot-links">
                   {% if gate and (gate.devices or gate.code) %}
                   {{ staff_action('revoke-devices',table.visit_id,'Revoke access','text-button') }}

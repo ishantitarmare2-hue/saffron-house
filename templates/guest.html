@@ -38,7 +38,12 @@
 
 <main class="guest-width guest-main" data-token="{{ token }}" data-visit="{{ seating }}" data-deal-price="{{ deal_price }}">
   {{ alerts() }}
-  {% if not visit %}
+  {% if not geo_required %}
+  <section class="panel stack" id="check-in">
+    <h2>Ordering paused</h2>
+    <p>Browse the menu while staff set up the restaurant location.</p>
+  </section>
+  {% elif not visit %}
   <section class="panel stack" id="check-in">
     <p class="eyebrow">Dine-in ordering · Table {{ '%02d'|format(table.id) }}</p>
     <h2>Unlock ordering</h2>
@@ -148,7 +153,7 @@
         </div>
         <div class="dish-actions">
           <button type="button" class="add" aria-haspopup="dialog" aria-controls="dish-dialog" aria-label="View and customize {{ dish[0] }}" data-dish='{{ ([id] + dish|list)|tojson }}'>Customize</button>
-          {% if visit and not visit.split %}
+          {% if geo_required and visit and not visit.split %}
           <div class="dish-stepper" role="group" aria-label="{{ dish[0] }} quantity">
             <button type="button" data-minus aria-label="Remove one {{ dish[0] }}" disabled>−</button>
             <output aria-label="{{ dish[0] }} quantity">0</output>
@@ -170,7 +175,7 @@
 
   <a class="photo-credits" href="{{ url_for('static',filename='dishes/credits.html') }}">Menu photo credits</a>
 
-  {% if visit and not visit.split %}
+  {% if geo_required and visit and not visit.split %}
   <button type="button" class="button primary basket-button" id="open-basket" disabled>
     <span class="basket-cta-left">{{ icon('bill') }}<span>Review order</span></span>
     <span class="basket-pill" id="basket-count" aria-live="polite">0 items · ₹0</span>
@@ -201,7 +206,9 @@
           <input type="checkbox" id="dish-deal">
           <span><strong>Add Mango Lassi · {{ deal_price|money }} each</strong><small>Meal deal · contains milk</small></span>
         </label>
-        {% if not visit %}
+        {% if not geo_required %}
+        <p class="notice">Ordering paused until staff confirm the location.</p>
+        {% elif not visit %}
         <p class="notice">Close this photo and enter your table code at the top of the menu to order.</p>
         {% elif not visit.split %}
         <button class="button primary wide" id="add-dish">Add to order</button>
@@ -459,7 +466,9 @@
           <input type="hidden" name="reward" value="{{ key }}">
           <img width="72" height="72" src="{{ url_for('static',filename='dishes/' ~ dish[7] ~ '.webp') }}" alt="">
           <div><h3>{{ dish[0] }}</h3><small>{{ cost }} pts · Contains {{ dish[4]|lower }}</small></div>
-          {% if visit and visit.split %}
+          {% if not geo_required %}
+          <button type="button" disabled>Ordering paused</button>
+          {% elif visit and visit.split %}
           <button type="button" disabled>Payment started</button>
           {% else %}
           <button type="submit" aria-label="Redeem {{ dish[0] }} for {{ cost }} points" {% if balance < cost %}disabled{% endif %}>{{ 'Need ' ~ (cost - balance) ~ ' more pts' if balance < cost else 'Redeem · ' ~ cost ~ ' pts' }}</button>
