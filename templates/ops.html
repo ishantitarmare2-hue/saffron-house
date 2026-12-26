@@ -62,7 +62,7 @@
     {% if tab == 'password' %}
     <section class="panel password-panel">
       <h2>Staff sign-in</h2>
-      <p>Use at least 8 characters. Other staff devices will need to sign in again.</p>
+      <p>Use a unique passphrase of 15–256 characters. Other staff devices will need to sign in again.</p>
       <form method="post" class="stack">
         {{ csrf() }}
         {% for field, label in [('current_password','Current password'), ('new_password','New password'), ('confirm_password','Confirm new password')] %}
@@ -70,7 +70,7 @@
           <label for="{{ field }}">{{ label }}</label>
           <div class="input-with-action">
             <input id="{{ field }}" type="password" name="{{ field }}" required
-                   {% if field == 'current_password' %}autocomplete="current-password"{% else %}autocomplete="new-password" minlength="8"{% endif %}>
+                   {% if field == 'current_password' %}autocomplete="current-password"{% else %}autocomplete="new-password" minlength="15" maxlength="256"{% endif %}>
             <button type="button" class="input-action" data-toggle-password aria-controls="{{ field }}" aria-label="Show {{ label|lower }}">{{ icon('eye') }}</button>
           </div>
         </div>

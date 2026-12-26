@@ -327,19 +327,7 @@
     {% endif %}
   </div>
 
-  {% if wifi %}
-  <section class="panel wifi">
-    <div class="wifi-info">
-      <span class="wifi-icon">{{ icon('wifi') }}</span>
-      <div>
-        <p class="eyebrow">Complimentary Guest Wi-Fi</p>
-        <h2>{{ wifi.name }}</h2>
-        <code>{{ wifi.password or "Open network" }}</code>
-      </div>
-    </div>
-    {% if wifi.password %}<button type="button" class="button outline compact" data-copy="{{ wifi.password }}">{{ icon('copy') }}<span>Copy password</span></button>{% endif %}
-  </section>
-  {% endif %}
+  <p class="notice">For guest Wi-Fi, scan the Wi-Fi code on your table card or ask staff.</p>
 
   {% endif %}
 

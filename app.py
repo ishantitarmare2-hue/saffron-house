@@ -2,6 +2,7 @@ import os
 import secrets
 from hashlib import sha256
 from urllib.request import Request, urlopen
+from urllib.parse import urlsplit
 import socket
 import subprocess
 from functools import lru_cache
@@ -12,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 from json import dumps, loads
 from time import monotonic, time
+from threading import BoundedSemaphore
 
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from table_codes import qr_svg, wifi_svg
@@ -268,6 +270,10 @@ def game_points(game, seed, moves):
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS staff_sessions(
+    digest TEXT PRIMARY KEY, expires BIGINT NOT NULL, last_seen BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS staff_attempts(
+    nonce TEXT PRIMARY KEY, stamp BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS staff_resets(
     digest TEXT PRIMARY KEY, requested BIGINT NOT NULL, recipient_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -347,13 +353,27 @@ def restaurant_ipv4(refresh_interval):
     return None
 
 
+def strong_password(value):
+    normalized = value.strip().casefold()
+    return (15 <= len(value.strip()) and len(value) <= 256
+            and len(set(normalized)) >= 5
+            and normalized not in ("1234567890" * 27)
+            and normalized not in {"password12345678", "saffronhouse123", "saffronhouse1234"})
+
+
 def create_app(database=None, announce=False):
     app = Flask(__name__)
+    hash_slots = BoundedSemaphore(2)
     app.config.update(
         DATABASE=str(database or os.environ.get("RESTAURANT_DB", ROOT / "restaurant.sqlite3")),
         MAX_CONTENT_LENGTH=32 * 1024, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("RESTAURANT_HTTPS") == "1",
+        MAX_FORM_PARTS=50,
     )
+    if app.config["SESSION_COOKIE_SECURE"]:
+        hosts = [urlsplit(os.getenv(key, "")).hostname for key in ("RESTAURANT_PUBLIC_URL", "RENDER_EXTERNAL_URL")]
+        if any(hosts):
+            app.config["TRUSTED_HOSTS"] = [host for host in hosts if host]
 
     postgres_url = os.environ.get("DATABASE_URL") if database is None else None
 
@@ -423,19 +443,49 @@ def create_app(database=None, announce=False):
             session["csrf"] = secrets.token_urlsafe(24)
         return session["csrf"]
 
+    def end_staff_session():
+        token = session.pop("staff_token", None)
+        if token:
+            db().execute("DELETE FROM staff_sessions WHERE digest=?", (digest(token),))
+        for field in ("staff", "staff_version", "upgrade_password"):
+            session.pop(field, None)
+
+    def start_staff_session(conn, upgrade=False):
+        now = int(time())
+        conn.execute("DELETE FROM staff_sessions WHERE expires<=? OR last_seen<=?", (now, now - 1800))
+        token = secrets.token_urlsafe(32)
+        conn.execute("INSERT INTO staff_sessions VALUES(?,?,?)",
+                     (digest(token), now + (600 if upgrade else 28800), now))
+        identity = member_id()
+        session.clear()
+        session.update(member=identity, staff=True, staff_token=token, upgrade_password=upgrade)
+        csrf_token()
+
     @app.before_request
     def protect():
+        if request.method == "POST":
+            expected = session.get("csrf")
+            supplied = request.form.get("csrf", "")
+            if not expected or not supplied.isascii() or not secrets.compare_digest(supplied, expected):
+                abort(400, "This form expired. Reload the page and try again.")
+            if any("\x00" in v for _, v in request.form.items(multi=True)):
+                abort(400)
         if request.endpoint in ("home", "customers", "guest", "guest_action", "login"):
-            session.pop("staff", None)
-        if request.method == "POST" and not secrets.compare_digest(request.form.get("csrf", ""), session.get("csrf", "~")):
-            abort(400, "This form expired. Reload the page and try again.")
-        if request.path.startswith("/ops/") and request.endpoint not in ("login", "forgot_password", "reset_staff_password"):
-            if not session.get("staff"):
+            end_staff_session()
+        if request.endpoint not in (None, "static", "home", "customers", "guest", "guest_action",
+                                    "game_standings", "login", "forgot_password", "reset_staff_password"):
+            now = int(time())
+            token = session.get("staff_token")
+            key = digest(token) if token else None
+            active = key and one("SELECT last_seen FROM staff_sessions WHERE digest=? AND expires>? AND last_seen>?",
+                                 (key, now, now - 1800))
+            if not active:
+                end_staff_session()
                 return redirect(url_for("login"))
-            if session.get("staff_version") != staff_version():
-                session.pop("staff", None)
-                flash("The staff password changed. Sign in again.")
-                return redirect(url_for("login"))
+            if now - active["last_seen"] >= 60:
+                db().execute("UPDATE staff_sessions SET last_seen=? WHERE digest=?", (now, key))
+            if session.get("upgrade_password") and request.endpoint not in ("change_password", "logout"):
+                return redirect(url_for("change_password"))
 
     @app.after_request
     def headers(response):
@@ -443,6 +493,10 @@ def create_app(database=None, announce=False):
             response.headers["Cache-Control"] = "no-store"
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        if app.config["SESSION_COOKIE_SECURE"]:
+            response.headers["Strict-Transport-Security"] = "max-age=31536000"
         response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
         return response
 
@@ -457,7 +511,7 @@ def create_app(database=None, announce=False):
     def integer(value, low, high):
         try:
             number = int(value)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, OverflowError):
             abort(400, "Enter a valid number.")
         if not low <= number <= high:
             abort(400, "Number is outside the supported range.")
@@ -516,28 +570,48 @@ def create_app(database=None, announce=False):
             flash("Choose one of the listed tables.")
         return render_template("customers.html", tables=all_rows("SELECT id FROM tables ORDER BY id"))
 
-    def staff_version():
-        row = one("SELECT value FROM settings WHERE key='staff_version'")
-        return row["value"] if row else None
+    def check_staff_password():
+        # Reserve an attempt before hashing. All workers share one staff account.
+        now = int(time())
+        nonce = secrets.token_hex(16)
+        with write() as conn:
+            conn.execute("DELETE FROM staff_attempts WHERE stamp<=?", (now - 900,))
+            stamps = [r["stamp"] for r in all_rows("SELECT stamp FROM staff_attempts ORDER BY stamp")]
+            wait = max([0] + [stamps[-limit] + window - now for limit, window in ((6, 60), (20, 900))
+                              if len(stamps) >= limit])
+            if wait:
+                abort(Response(f"Too many sign-in attempts. Try again in {wait} seconds.", 429,
+                               headers={"Retry-After": str(wait)}, mimetype="text/plain"))
+            conn.execute("INSERT INTO staff_attempts VALUES(?,?)", (nonce, now))
+            record = one("SELECT value FROM settings WHERE key='password'")
+        password = request.form.get("current_password" if request.endpoint == "change_password" else "password", "")
+        with hash_slots:
+            valid = record and check_password_hash(record["value"], password)
+        if valid:
+            db().execute("DELETE FROM staff_attempts WHERE nonce=?", (nonce,))
+            return record
+        return None
 
     @app.route("/ops/login", methods=["GET", "POST"])
     def login():
         if request.method == "POST":
-            version = staff_version()
-            record = one("SELECT value FROM settings WHERE key='password'")
-            if record and check_password_hash(record["value"], request.form.get("password", "")):
-                identity = member_id()
-                session.clear()
-                session["member"] = identity
-                session["staff"] = True
-                session["staff_version"] = version
+            record = check_staff_password()
+            if record:
+                upgrade = not strong_password(request.form["password"])
+                with write() as conn:
+                    if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
+                        return redirect(url_for("login"))
+                    start_staff_session(conn, upgrade)
+                if upgrade:
+                    flash("Choose a stronger staff password before opening the workspace.")
+                    return redirect(url_for("change_password"))
                 return redirect(url_for("floor"))
             flash("That password did not match.")
         return render_template("login.html")
 
-    def invalidate_staff_access(conn, version):
-        conn.execute("""INSERT INTO settings VALUES('staff_version',?)
-                        ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (version,))
+    def invalidate_staff_access(conn):
+        conn.execute("DELETE FROM staff_sessions")
+        conn.execute("DELETE FROM staff_attempts")
         conn.execute("DELETE FROM staff_resets")
 
     def recovery_email():
@@ -589,8 +663,8 @@ def create_app(database=None, announce=False):
         if request.method == "POST":
             password = request.form.get("new_password", "")
             token = request.form.get("token", "")
-            if len(password) < 8 or not password.strip() or password != request.form.get("confirm_password"):
-                flash("Enter the same password twice, using at least 8 characters.")
+            if not strong_password(password) or password != request.form.get("confirm_password"):
+                flash("Enter the same unique passphrase twice, using 15–256 characters. Avoid common sequences.")
                 return render_template("recovery.html", reset=True, token=token)
             with write() as conn:
                 reset = one("""SELECT digest FROM staff_resets WHERE digest=? AND requested>?
@@ -599,7 +673,7 @@ def create_app(database=None, announce=False):
                     flash("That link is invalid or expired. Request a new link.")
                     return redirect(url_for("forgot_password"))
                 conn.execute("UPDATE settings SET value=? WHERE key='password'", (generate_password_hash(password),))
-                invalidate_staff_access(conn, secrets.token_hex(16))
+                invalidate_staff_access(conn)
             session.clear()
             flash("Password reset. Sign in with your new staff password.")
             return redirect(url_for("login"))
@@ -610,33 +684,32 @@ def create_app(database=None, announce=False):
         if request.method == "POST":
             current = request.form.get("current_password", "")
             new = request.form.get("new_password", "")
-            record = one("SELECT value FROM settings WHERE key='password'")
-            if not record or not check_password_hash(record["value"], current):
+            record = check_staff_password()
+            if not record:
                 flash("The current password is incorrect.")
-            elif len(new) < 8 or not new.strip():
-                flash("Choose a password with at least 8 characters.")
+            elif not strong_password(new):
+                flash("Use a unique passphrase of 15–256 characters. Avoid common sequences.")
             elif new != request.form.get("confirm_password"):
                 flash("The new passwords do not match.")
             elif new == current:
                 flash("Choose a different password from the current one.")
             else:
                 password_hash = generate_password_hash(new)
-                version = secrets.token_hex(16)
                 with write() as conn:
                     updated = conn.execute("UPDATE settings SET value=? WHERE key='password' AND value=?",
                                            (password_hash, record["value"]))
                     if not updated.rowcount:
                         flash("The password changed during this update. Sign in again.")
                         return redirect(url_for("login"))
-                    invalidate_staff_access(conn, version)
-                session["staff_version"] = version
-                session["csrf"] = secrets.token_urlsafe(24)
+                    invalidate_staff_access(conn)
+                    start_staff_session(conn)
                 flash("Staff password changed. Other staff devices must sign in again.")
                 return redirect(url_for("floor"))
         return render_template("ops.html", tab="password")
 
     @app.post("/ops/logout")
     def logout():
+        end_staff_session()
         identity = member_id()
         session.clear()
         session["member"] = identity
@@ -737,7 +810,6 @@ def create_app(database=None, announce=False):
             "guest.html", table=table, token=token, seating=seating, menu_sections=MENU_SECTIONS, dish_photos=DISH_PHOTOS,
             visit=visit, orders=orders, bill=bill,
             calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
-            wifi=guest_wifi() if tab == "service" else None,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
             tip_amount=(total * tip + 50) // 100, earned=earned,
             rewards=REWARDS, reward_menu=MENU, game_bonus=GAME_BONUS, win_score=WIN_SCORE,
@@ -768,9 +840,13 @@ def create_app(database=None, announce=False):
                     abort(400)
                 if one("SELECT 1 FROM orders WHERE request_id=?", (request_id,)):
                     return redirect(url_for("guest", token=token, view=tab, submitted=request_id))
+                recent = one("SELECT COUNT(*) AS n FROM orders WHERE visit_id=? AND created>?",
+                             (visit_id, stamp - 60))
+                if recent["n"] >= 15:
+                    abort(429, "Several orders just arrived for this table. Wait a minute before ordering again.")
                 try:
                     cart = loads(request.form.get("cart", ""))
-                except ValueError:
+                except (ValueError, RecursionError):
                     abort(400, "Invalid order.")
                 if not isinstance(cart, list) or not 1 <= len(cart) <= 30:
                     abort(400, "Add between 1 and 30 different selections.")
@@ -783,9 +859,9 @@ def create_app(database=None, announce=False):
                     dish = MENU.get(integer(line.get("id"), 1, max(MENU)))
                     qty = integer(line.get("qty"), 1, 20)
                     size, spice, notes = line.get("size"), line.get("spice"), line.get("notes", "")
-                    if size not in (("Half", "Full") if dish[8] else ("Regular",)) or spice not in ("Mild", "Medium", "Hot"):
+                    if not dish or size not in (("Half", "Full") if dish[8] else ("Regular",)) or spice not in ("Mild", "Medium", "Hot"):
                         abort(400, "Invalid dish options.")
-                    if not isinstance(notes, str) or len(notes) > 160:
+                    if not isinstance(notes, str) or len(notes) > 160 or "\x00" in notes:
                         abort(400, "Keep each note under 160 characters.")
                     unit = dish[3] * 3 // 4 if size == "Half" else dish[3]
                     lines.append((dish[0], size, spice, notes.strip(), qty, unit, dish[6]))
@@ -1157,11 +1233,11 @@ def create_app(database=None, announce=False):
     def reset_password():
         from getpass import getpass
         password = getpass("New staff password: ")
-        if len(password) < 10 or password != getpass("Confirm password: "):
-            raise SystemExit("Enter matching passwords of at least 10 characters.")
+        if not strong_password(password) or password != getpass("Confirm password: "):
+            raise SystemExit("Enter matching, unique passphrases of 15–256 characters.")
         with write() as conn:
             conn.execute("INSERT INTO settings VALUES('password',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (generate_password_hash(password),))
-            invalidate_staff_access(conn, secrets.token_hex(16))
+            invalidate_staff_access(conn)
             conn.execute("UPDATE settings SET value=? WHERE key='secret'", (secrets.token_hex(32),))
         print("Password updated. Restart the server to invalidate existing sessions.")
 
