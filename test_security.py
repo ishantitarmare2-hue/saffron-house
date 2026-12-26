@@ -13,6 +13,24 @@ from unittest.mock import patch
 
 from app import create_app, location_matches
 from time import time
+from threading import local
+
+
+def mock_inbox(case):
+    inbox = local()
+    env = patch.dict(os.environ, STAFF_RECOVERY_EMAIL="owner@example.org", RESEND_API_KEY="test-only")
+    mail = patch("app.send_staff_code", side_effect=lambda address, code: setattr(inbox, "code", code))
+    env.start()
+    case.addCleanup(env.stop)
+    case.send = mail.start()
+    case.addCleanup(mail.stop)
+    return inbox
+
+
+def verify(client, code):
+    with client.session_transaction() as session:
+        csrf = session["csrf"]
+    return client.post("/ops/verify", data=dict(csrf=csrf, code=code))
 
 
 def set_zone(path, value='{"latitude":10,"longitude":20,"radius":40}'):
@@ -42,6 +60,7 @@ def check_in(staff, guest, path, table=1):
 
 class SecurityTests(unittest.TestCase):
     def setUp(self):
+        self.inbox = mock_inbox(self)
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.db = Path(self.temp.name) / "security.db"
@@ -58,10 +77,68 @@ class SecurityTests(unittest.TestCase):
         with client.session_transaction() as s:
             return s["csrf"]
 
-    def login(self, client, password=None):
+    def begin_login(self, client, password=None):
         client.get("/ops/login")
         return client.post("/ops/login", data={"csrf": self.csrf(client),
                                                "password": password or self.password})
+
+    def login(self, client, password=None):
+        response = self.begin_login(client, password)
+        if response.location == "/ops/verify":
+            return verify(client, self.inbox.code)
+        return response
+
+    def test_email_required_and_code_single_use(self):
+        c = self.client
+        self.begin_login(c, "incorrect")
+        self.send.assert_not_called()
+        self.assertEqual(self.begin_login(c).location, "/ops/verify")
+        code = self.inbox.code
+        self.send.assert_called_once_with("owner@example.org", code)
+        self.assertRegex(code, r"^[0-9]{6}$")
+        self.assertNotIn(code, c.get("/ops/verify").text)
+        self.assertEqual(c.get("/ops/floor").location, "/ops/login")
+        self.assertEqual(c.post("/ops/demo", data=dict(csrf=self.csrf(c))).location, "/ops/login")
+        previous = c.get_cookie("session").value
+        self.assertEqual(verify(c, code).location, "/ops/floor")
+        self.assertEqual(c.get("/ops/floor").status_code, 200)
+        c.set_cookie("session", previous)
+        self.assertEqual(verify(c, code).location, "/ops/login")
+
+    def test_code_resend_expiry_and_attempts(self):
+        c = self.client
+        with patch("app.time", return_value=100000) as clock, patch("app.secrets.randbelow", side_effect=[8, 9, 10]):
+            self.begin_login(c)
+            def resend():
+                return c.post("/ops/verify", data=dict(csrf=self.csrf(c), action="resend"))
+            resend()
+            self.assertEqual(self.send.call_count, 1)
+            clock.return_value += 60
+            resend()
+            self.assertEqual(self.inbox.code, "000009")
+            self.assertEqual(verify(c, "000008").location, "/ops/verify")
+            for _ in range(4):
+                verify(c, "000000")
+            self.assertEqual(verify(c, "000009").location, "/ops/login")
+            self.begin_login(c)
+            clock.return_value += 300
+            self.assertEqual(verify(c, self.inbox.code).location, "/ops/login")
+
+    def test_missing_or_failed_mail_keeps_dashboard_locked(self):
+        with patch.dict(os.environ, RESEND_API_KEY=""):
+            self.assertEqual(self.begin_login(self.client).status_code, 503)
+            self.send.assert_not_called()
+        self.send.side_effect = OSError("delivery failed")
+        with self.assertLogs(self.app.logger, level="ERROR"):
+            self.assertEqual(self.begin_login(self.client).status_code, 503)
+        self.assertEqual(self.client.get("/ops/floor").location, "/ops/login")
+
+    def test_sign_out_others_revokes_pending_code(self):
+        self.login(self.client)
+        other = self.app.test_client()
+        self.begin_login(other)
+        self.client.post("/ops/sign-out-others", data=dict(csrf=self.csrf(self.client), password=self.password))
+        self.assertEqual(verify(other, self.inbox.code).location, "/ops/login")
 
     def test_demo_full_service_isolated_from_live(self):
         set_zone(self.db, None)
@@ -377,7 +454,8 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(c.post("/ops/login", data=duplicate).status_code, 400)
         self.assertEqual(c.post("/ops/login", json=data).status_code, 415)
         self.assertEqual(c.post("/ops/login", data=data, headers={"Origin":"http://localhost",
-                         "Sec-Fetch-Site":"same-origin"}).location, "/ops/floor")
+                         "Sec-Fetch-Site":"same-origin"}).location, "/ops/verify")
+        self.assertEqual(verify(c, self.inbox.code).location, "/ops/floor")
         page = c.get("/ops/tables")
         self.assertEqual(page.headers["Cross-Origin-Resource-Policy"], "same-origin")
         self.assertIn("object-src 'none'", page.headers["Content-Security-Policy"])

@@ -8,11 +8,29 @@
     <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
     <div>
       <p class="eyebrow">Saffron House · Operations</p>
-      <h1>Staff sign-in</h1>
+      <h1>{{ 'Check your email' if verify else 'Staff sign-in' }}</h1>
     </div>
   </div>
-  <p class="login-subtitle">Sign in to access the floor overview, order desk, kitchen display, and payments.</p>
   {{ alerts() }}
+  {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
+  {% if verify %}
+  <p class="login-subtitle">Step 2 of 2 · Enter the six-digit code sent to the restaurant owner’s email. It expires in 5 minutes.</p>
+  <form method="post" class="stack">
+    {{ csrf() }}
+    <label>Email verification code
+      <input type="text" name="code" inputmode="numeric" pattern="[0-9]{6}" minlength="6" maxlength="6"
+             autocomplete="one-time-code" placeholder="6-digit code" autofocus required>
+    </label>
+    <button class="button primary wide">Verify and open workspace {{ icon('arrow-right') }}</button>
+  </form>
+  <form method="post" class="stack">
+    {{ csrf() }}
+    <button class="text-link" name="action" value="resend">Resend code</button>
+    <small>Wait 60 seconds before requesting a new code. Check your spam folder too.</small>
+    <a class="text-link" href="{{ url_for('login') }}">Back to sign-in</a>
+  </form>
+  {% else %}
+  <p class="login-subtitle">Step 1 of 2 · Enter the staff password to receive a verification code at the restaurant owner’s email.</p>
   <form method="post" class="stack">
     {{ csrf() }}
     <label>Staff password
@@ -21,9 +39,10 @@
         <button type="button" class="input-action" data-toggle-password aria-label="Show password">{{ icon('eye') }}</button>
       </div>
     </label>
-    <button class="button primary wide">Open workspace {{ icon('arrow-right') }}</button>
+    <button class="button primary wide">Send email code {{ icon('arrow-right') }}</button>
     <a class="text-link" href="{{ url_for('forgot_password') }}">Forgot password?</a>
-      </form>
+  </form>
+  {% endif %}
   <div class="login-footer">
     <a class="button outline" href="{{ url_for('customers') }}">{{ icon('menu') }} Customer ordering</a>
     <a class="text-link" href="{{ url_for('home') }}">{{ icon('home') }} Home</a>
