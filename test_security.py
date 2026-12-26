@@ -230,6 +230,47 @@ class SecurityTests(unittest.TestCase):
         for phone, path in guests:
             self.assertEqual(phone.get(path).status_code, 410)
 
+    @patch.dict(os.environ, RESTAURANT_PUBLIC_URL="https://saffron-house-2kro.onrender.com")
+    def test_demo_qr_renewal(self):
+        staff, phone = self.client, self.app.test_client()
+        self.login(staff)
+        def links(page):
+            return re.findall(r'readonly value="https://[^/]+(/demo/[^"]+/join/[^"]+)"', page.text)
+        def csrf(page):
+            return re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+        start = int(time())
+        with patch("app.time", return_value=start) as clock:
+            floor = staff.post("/ops/demo", data=dict(csrf=self.csrf(staff), mode="multi"), follow_redirects=True)
+            route = floor.request.path
+            prefix = route.split("/ops/")[0]
+            first = links(floor)
+            self.assertEqual(floor.text.count('data-qr-seconds="300"'), 6)
+            key = csrf(phone.get(first[0]))
+            menu = phone.post(first[0], data=dict(csrf=key)).location
+            self.assertEqual(phone.get(first[0]).status_code, 410)
+            clock.return_value = start + 299
+            self.assertEqual(links(staff.get(route)), first[1:])
+            clock.return_value = start + 300
+            second = links(staff.get(route))
+            self.assertEqual(len(set(second)), 6)
+            self.assertFalse(set(first) & set(second))
+            self.assertEqual(links(staff.get(route)), second)
+            self.assertEqual(phone.get(first[1]).status_code, 410)
+            self.assertEqual(phone.get(second[1]).status_code, 200)
+            order = dict(csrf=key, visit="1", guests=1, request_id=secrets.token_urlsafe(),
+                         cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Hot", notes="After refresh")]))
+            self.assertEqual(phone.post(menu+"/order", data=order).status_code, 302)
+            clock.return_value = start + 600
+            third = links(staff.get(route))
+            self.assertFalse(set(second) & set(third))
+            self.assertIn("After refresh", staff.get(prefix+"/ops/orders").text)
+            self.assertIn("After refresh", phone.get(menu+"?view=orders").text)
+            staff.post(prefix+"/ops/action/revoke-devices/1", data=dict(csrf=csrf(floor)))
+            clock.return_value = start + 900
+            self.assertEqual(len(links(staff.get(route))), 5)
+            self.assertEqual(phone.get(menu).status_code, 410)
+            staff.post(prefix+"/exit", data=dict(csrf=csrf(floor)))
+
     def test_form_requires_session_and_valid_token(self):
         for value in ["", "~", "invalid", "é"]:
             self.assertEqual(self.client.post("/ops/login", data={"csrf": value}).status_code, 400)

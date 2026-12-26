@@ -560,7 +560,8 @@ def create_app(database=None, announce=False):
                     connection.executescript(SCHEMA)
                     connection.execute("""CREATE TABLE phone_invite(
                         table_id INTEGER PRIMARY KEY REFERENCES tables(id), token TEXT NOT NULL UNIQUE,
-                        expires INTEGER NOT NULL, link TEXT NOT NULL, svg TEXT NOT NULL)""")
+                        expires INTEGER NOT NULL, link TEXT NOT NULL, svg TEXT NOT NULL,
+                        claimed INTEGER NOT NULL DEFAULT 0)""")
                     connection.executemany("INSERT INTO tables VALUES(?,?)",
                                            [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
                 elif key not in demos or demos[key][0] != demo_id:
@@ -617,8 +618,8 @@ def create_app(database=None, announce=False):
         # Keep QR images in the private demo so floor refreshes don't make six
         # extra authenticated requests. Only the QR encoder supplies SVG markup.
         svg = qr_svg(link) if len(link.encode()) <= 106 else ""
-        conn.execute("""INSERT INTO phone_invite VALUES(?,?,?,?,?)
-                        ON CONFLICT(table_id) DO UPDATE SET token=excluded.token,
+        conn.execute("""INSERT INTO phone_invite(table_id,token,expires,link,svg) VALUES(?,?,?,?,?)
+                        ON CONFLICT(table_id) DO UPDATE SET token=excluded.token,claimed=0,
                         expires=excluded.expires,link=excluded.link,svg=excluded.svg""",
                      (table_id, token, int(time()) + 300, link, svg))
 
@@ -633,7 +634,7 @@ def create_app(database=None, announce=False):
     @app.route("/demo/<demo_id>/join/<invitation>", methods=["GET", "POST"])
     def join_phone(invitation):
         invite = one("""SELECT t.id,t.token FROM phone_invite i JOIN tables t ON t.id=i.table_id
-                        WHERE i.token=? AND i.expires>?""", (invitation, int(time())))
+                        WHERE i.token=? AND i.expires>? AND i.claimed=0""", (invitation, int(time())))
         if not invite:
             abort(410, "This link has expired or was already used. Ask staff for a new demo QR code.")
         if request.method == "GET":
@@ -642,8 +643,10 @@ def create_app(database=None, announce=False):
                 demos[digest(session["staff_token"])][0] == g.demo):
             abort(400, "Open this link on a separate phone or browser.")
         with write() as conn:
-            if not conn.execute("DELETE FROM phone_invite WHERE token=? AND expires>?",
-                                (invitation, int(time()))).rowcount:
+            # Keep the rotation deadline, but retire the secret and QR immediately.
+            if not conn.execute("""UPDATE phone_invite SET claimed=1,token=?,link='',svg=''
+                                   WHERE token=? AND expires>? AND claimed=0""",
+                                (secrets.token_urlsafe(16), invitation, int(time()))).rowcount:
                 abort(410, "Ask staff for a new demo QR code.")
             visit = visit_for(invite, create=True)
             conn.execute("""INSERT INTO table_devices(device,visit_id,expires) VALUES(?,?,?)
@@ -1443,7 +1446,14 @@ def create_app(database=None, announce=False):
                 WHERE v.closed IS NULL""", (stamp, stamp))}
         invites = {}
         if g.get("demo") and tab == "floor":
-            invites = {r["table_id"]: r for r in all_rows("SELECT * FROM phone_invite WHERE expires>?", (stamp,))}
+            # Floor polling renews only existing slots. Closing or revoking a
+            # table deletes its slot, so it stays off until staff pair it again.
+            due = all_rows("SELECT table_id FROM phone_invite WHERE expires<=?", (stamp,))
+            if due:
+                with write() as conn:
+                    for row in due:
+                        issue_phone_invite(conn, row["table_id"])
+            invites = {r["table_id"]: r for r in all_rows("SELECT * FROM phone_invite")}
         return render_template("ops.html", tab=tab, tables=tables, access=access, orders=orders, calls=calls, dish_photos=DISH_PHOTOS,
                                invites=invites,
                                zone=dining_zone() if tab == "floor" else None,
