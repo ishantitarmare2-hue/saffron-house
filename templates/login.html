@@ -32,10 +32,18 @@
     <a class="text-link" href="{{ url_for('login') }}">Back to sign-in</a>
   </form>
   {% else %}
-  {% if trusted %}
-  <p class="login-subtitle">Email verified on this browser. Enter your staff password to sign in.</p>
+  {% set remaining = trusted.expires - now if trusted else 0 %}
+  {% if remaining > 0 %}
+  <div class="notice" id="verification-window">
+    {{ icon('check') }}
+    <div>Email verified on this browser<br>
+      <strong role="timer" id="verification-time" data-seconds="{{ remaining }}">{{ '%02dh %02dm %02ds'|format(remaining // 3600, remaining // 60 % 60, remaining % 60) }}</strong> left
+    </div>
+  </div>
+  <p class="login-subtitle" role="status" id="verification-message">Only your staff password is needed until the timer ends.</p>
+  <script defer src="{{ url_for('static', filename='verification-time.js', v=1) }}"></script>
   {% else %}
-  <p class="login-subtitle">Step 1 of 2 · Enter the staff password to receive a verification code at the restaurant owner’s email. After verification, this browser can remember you for 24 hours.</p>
+  <p class="login-subtitle">Step 1 of 2 · Enter the staff password to receive a code at the restaurant owner’s email. After verification, a timer shows how much of the 24-hour window remains.</p>
   {% endif %}
   <form method="post" class="stack">
     {{ csrf() }}
@@ -45,11 +53,11 @@
         <button type="button" class="input-action" data-toggle-password aria-label="Show password">{{ icon('eye') }}</button>
       </div>
     </label>
-    <button class="button primary wide">{{ "Sign in" if trusted else "Send email code" }} {{ icon('arrow-right') }}</button>
+    <button class="button primary wide"><span id="login-action">{{ "Sign in" if remaining > 0 else "Send email code" }}</span> {{ icon('arrow-right') }}</button>
     <a class="text-link" href="{{ url_for('forgot_password') }}">Forgot password?</a>
   </form>
-  {% if trusted %}
-  <form method="post">
+  {% if remaining > 0 %}
+  <form method="post" id="forget-browser">
     {{ csrf() }}
     <button class="text-link" name="action" value="forget">Forget this browser</button>
   </form>

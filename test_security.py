@@ -137,15 +137,24 @@ class SecurityTests(unittest.TestCase):
             self.assertTrue(cookie.http_only)
             self.assertEqual(cookie.max_age, 86400)
             c.post("/ops/logout", data=dict(csrf=self.csrf(c)))
-            self.assertIn("Forget this browser", c.get("/ops/login").text)
+            page = c.get("/ops/login").text
+            self.assertIn("Forget this browser", page)
+            self.assertIn("24h 00m 00s", page)
+            self.assertNotIn("verification-time.js", self.app.test_client().get("/ops/login").text)
+            clock.return_value += 3661
+            self.assertIn("22h 58m 59s", c.get("/ops/login").text)
             self.assertEqual(self.begin_login(c, "wrong").status_code, 200)
             self.assertEqual(c.get("/ops/orders").location, "/ops/login")
-            clock.return_value += 86399
+            clock.return_value += 86399 - 3661
+            self.assertIn("00h 00m 01s", c.get("/ops/login").text)
             self.assertEqual(self.begin_login(c).location, "/ops/floor")
             self.assertEqual(self.send.call_count, 1)
             self.assertEqual(c.get("/ops/orders").status_code, 200)
             clock.return_value += 1
             self.assertEqual(c.get("/ops/orders").location, "/ops/login")
+            expired = c.get("/ops/login").text
+            self.assertNotIn("verification-time.js", expired)
+            self.assertIn("Send email code", expired)
             self.assertEqual(self.begin_login(c).location, "/ops/verify")
             self.assertEqual(self.send.call_count, 2)
 
