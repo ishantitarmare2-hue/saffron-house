@@ -43,7 +43,8 @@
     <p class="eyebrow">Dine-in ordering · Table {{ '%02d'|format(table.id) }}</p>
     <h2>Unlock ordering</h2>
     <p>Browse the menu below. To order, ask your server for a one-time code for this phone. It expires in 5 minutes.</p>
-    <form class="stack" method="post" action="{{ url_for('guest_action', token=token, action='check-in') }}">
+    {% if geo_required %}<p>Allow precise location to verify your table and each order. We don’t save your coordinates. If using an older APK, update it or open this menu in your browser.</p>{% endif %}
+    <form class="stack" method="post" data-location action="{{ url_for('guest_action', token=token, action='check-in') }}">
       {{ csrf() }}
       <label>Table code
         <input name="code" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8"
@@ -212,7 +213,7 @@
   </dialog>
 
   <dialog id="basket-dialog" aria-labelledby="basket-title">
-    <form action="{{ url_for('guest_action',token=token,action='order') }}" method="post" id="basket-form">
+    <form action="{{ url_for('guest_action',token=token,action='order') }}" method="post" id="basket-form" data-location>
       {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}"><input type="hidden" name="request_id" value="{{ request_id }}"><input id="basket-data" type="hidden" name="cart">
       <button class="close-button" type="button" data-close aria-label="Close">{{ icon('close') }}</button>
       <div class="dialog-body">
@@ -241,6 +242,7 @@
           </div>
         </template>
         <label class="guests-field">Number of guests at table<input name="guests" type="number" min="1" max="12" value="2" required></label>
+        {% if geo_required %}<small>Your phone will check your location before sending this order.</small>{% endif %}
         <button class="button primary wide" id="place-order">Place order</button>
       </div>
     </form>
@@ -450,7 +452,7 @@
       <div class="reward-grid">
         {% for key,cost in rewards.items() %}
         {% set dish = reward_menu[key] %}
-        <form class="reward-choice" method="post" action="{{ url_for('guest_action',token=token,action='redeem') }}" data-cost="{{ cost }}">
+        <form class="reward-choice" method="post" data-location action="{{ url_for('guest_action',token=token,action='redeem') }}" data-cost="{{ cost }}">
           {{ csrf() }}
           <input type="hidden" name="visit" value="{{ visit_key }}">
           <input type="hidden" name="request_id" value="{{ request_id }}-{{ key }}">
