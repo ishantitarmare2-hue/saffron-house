@@ -115,7 +115,7 @@
     <section class="panel password-panel stack">
       <p class="eyebrow">Account security</p>
       <h2>Other staff sessions · {{ other_sessions }}</h2>
-      <p>Sign out other devices and cancel unused password reset links. This device stays signed in.</p>
+      <p>Sign out other devices, clear their 24-hour email checks and cancel unused password reset links. This device stays signed in.</p>
       <form method="post" action="{{ url_for('sign_out_others') }}" class="stack">
         {{ csrf() }}
         <label>Current staff password<input type="password" name="password" autocomplete="current-password" required></label>

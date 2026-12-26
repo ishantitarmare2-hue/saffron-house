@@ -275,6 +275,8 @@ def game_points(game, seed, moves):
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS staff_sessions(
     digest TEXT PRIMARY KEY, expires BIGINT NOT NULL, last_seen BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS staff_browsers(
+    digest TEXT PRIMARY KEY, recipient_hash TEXT NOT NULL, expires BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS staff_attempts(
     nonce TEXT PRIMARY KEY, stamp BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS staff_login_codes(
@@ -554,12 +556,14 @@ def create_app(database=None, announce=False):
         for field in ("staff", "staff_version", "upgrade_password", "email_verified"):
             session.pop(field, None)
 
-    def start_staff_session(conn, upgrade=False):
+    def start_staff_session(conn, upgrade=False, deadline=None):
         now = int(time())
         conn.execute("DELETE FROM staff_sessions WHERE expires<=? OR last_seen<=?", (now, now - 1800))
         token = secrets.token_urlsafe(32)
-        conn.execute("INSERT INTO staff_sessions VALUES(?,?,?)",
-                     (digest(token), now + (600 if upgrade else 28800), now))
+        expires = now + (600 if upgrade else 28800)
+        if deadline is not None:
+            expires = min(expires, deadline)
+        conn.execute("INSERT INTO staff_sessions VALUES(?,?,?)", (digest(token), expires, now))
         identity = member_id()
         session.clear()
         session.update(member=identity, staff=True, staff_token=token, upgrade_password=upgrade,
@@ -962,14 +966,42 @@ def create_app(database=None, announce=False):
             return record
         return None
 
+    browser_cookie = "staff_browser"
+    browser_lifetime = 24 * 60 * 60
+    cookie_options = dict(path="/ops", secure=app.config["SESSION_COOKIE_SECURE"],
+                          httponly=True, samesite="Lax")
+
+    def browser_key():
+        return digest(request.cookies.get(browser_cookie, ""))
+
+    def known_browser():
+        if not request.cookies.get(browser_cookie) or not recovery_email():
+            return None
+        return one("""SELECT expires FROM staff_browsers
+                      WHERE digest=? AND recipient_hash=? AND expires>?""",
+                   (browser_key(), digest(recovery_email()), int(time())))
+
     @app.route("/ops/login", methods=["GET", "POST"])
     def login():
         if request.method == "POST":
+            if request.form.get("action") == "forget":
+                db().execute("DELETE FROM staff_browsers WHERE digest=?", (browser_key(),))
+                response = redirect(url_for("login"))
+                response.delete_cookie(browser_cookie, **cookie_options)
+                return response
             record = check_staff_password()
             if record:
+                if request.cookies.get(browser_cookie) and strong_password(request.form["password"]):
+                    with write() as conn:
+                        trusted = known_browser()
+                        if trusted and one("SELECT 1 FROM settings WHERE key='password' AND value=?",
+                                           (record["value"],)):
+                            # A password-only login never extends the original email check.
+                            start_staff_session(conn, deadline=trusted["expires"])
+                            return redirect(url_for("floor"))
                 return issue_login_code(record)
             flash("That password did not match.")
-        return render_template("login.html")
+        return render_template("login.html", trusted=known_browser())
 
     def verifier(challenge, code):
         return hmac.new(app.secret_key.encode(), f"staff-otp:{challenge}:{code}".encode(), sha256).hexdigest()
@@ -1043,7 +1075,18 @@ def create_app(database=None, announce=False):
                         if row["upgrade"]:
                             flash("Choose a stronger staff password before opening the workspace.")
                             return redirect(url_for("change_password"))
-                        return redirect(url_for("floor"))
+                        response = redirect(url_for("floor"))
+                        now = int(time())
+                        conn.execute("DELETE FROM staff_browsers WHERE expires<=? OR digest=?",
+                                     (now, browser_key()))
+                        if request.form.get("shared") != "yes":
+                            token = secrets.token_urlsafe(32)
+                            conn.execute("INSERT INTO staff_browsers VALUES(?,?,?)",
+                                         (digest(token), row["recipient_hash"], now + browser_lifetime))
+                            response.set_cookie(browser_cookie, token, max_age=browser_lifetime, **cookie_options)
+                        else:
+                            response.delete_cookie(browser_cookie, **cookie_options)
+                        return response
                     conn.execute("UPDATE staff_login_codes SET attempts=attempts+1 WHERE challenge=?", (row["challenge"],))
                     if row["attempts"] < 4:
                         flash("Incorrect code. Check the latest sign-in email.")
@@ -1053,6 +1096,7 @@ def create_app(database=None, announce=False):
         return redirect(url_for("login"))
 
     def invalidate_staff_access(conn):
+        conn.execute("DELETE FROM staff_browsers")
         conn.execute("DELETE FROM staff_sessions")
         conn.execute("DELETE FROM staff_login_codes")
         conn.execute("DELETE FROM staff_attempts")
@@ -1164,6 +1208,7 @@ def create_app(database=None, announce=False):
         with write() as conn:
             if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
                 abort(403)
+            conn.execute("DELETE FROM staff_browsers WHERE digest<>?", (browser_key(),))
             conn.execute("DELETE FROM staff_sessions WHERE digest<>?", (g.staff_key,))
             conn.execute("DELETE FROM staff_login_codes")
             conn.execute("DELETE FROM staff_resets")

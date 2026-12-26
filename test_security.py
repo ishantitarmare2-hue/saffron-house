@@ -129,6 +129,51 @@ class SecurityTests(unittest.TestCase):
         c.set_cookie("session", previous)
         self.assertEqual(verify(c, code).location, "/ops/login")
 
+    def test_email_trust_fixed_deadline_and_password_required(self):
+        c = self.client
+        with patch("app.time", return_value=100000) as clock:
+            self.login(c)
+            cookie = c.get_cookie("staff_browser", path="/ops")
+            self.assertTrue(cookie.http_only)
+            self.assertEqual(cookie.max_age, 86400)
+            c.post("/ops/logout", data=dict(csrf=self.csrf(c)))
+            self.assertIn("Forget this browser", c.get("/ops/login").text)
+            self.assertEqual(self.begin_login(c, "wrong").status_code, 200)
+            self.assertEqual(c.get("/ops/orders").location, "/ops/login")
+            clock.return_value += 86399
+            self.assertEqual(self.begin_login(c).location, "/ops/floor")
+            self.assertEqual(self.send.call_count, 1)
+            self.assertEqual(c.get("/ops/orders").status_code, 200)
+            clock.return_value += 1
+            self.assertEqual(c.get("/ops/orders").location, "/ops/login")
+            self.assertEqual(self.begin_login(c).location, "/ops/verify")
+            self.assertEqual(self.send.call_count, 2)
+
+    def test_shared_and_forgotten_browsers(self):
+        c = self.client
+        self.login(c)
+        cookie = c.get_cookie("staff_browser", path="/ops")
+        c.get("/ops/login")
+        c.post("/ops/login", data=dict(action="forget", csrf=self.csrf(c)))
+        self.assertIsNone(c.get_cookie("staff_browser", path="/ops"))
+        c.set_cookie("staff_browser", cookie.value, path="/ops")
+        self.assertEqual(self.begin_login(c).location, "/ops/verify")
+        result = c.post("/ops/verify", data=dict(csrf=self.csrf(c), code=self.inbox.code, shared="yes"))
+        self.assertEqual(result.location, "/ops/floor")
+        self.assertIsNone(c.get_cookie("staff_browser", path="/ops"))
+        self.assertEqual(self.begin_login(c).location, "/ops/verify")
+
+    def test_trust_revoked_for_other_devices_and_changed_email(self):
+        c, other = self.client, self.app.test_client()
+        self.login(c)
+        self.assertEqual(self.begin_login(other).location, "/ops/verify")
+        verify(other, self.inbox.code)
+        c.post("/ops/sign-out-others", data=dict(csrf=self.csrf(c), password=self.password))
+        self.assertEqual(self.begin_login(other).location, "/ops/verify")
+        self.assertEqual(self.begin_login(c).location, "/ops/floor")
+        with patch.dict(os.environ, STAFF_RECOVERY_EMAIL="new@example.org"):
+            self.assertEqual(self.begin_login(c).location, "/ops/verify")
+
     def test_code_resend_expiry_and_attempts(self):
         c = self.client
         with patch("app.time", return_value=100000) as clock, patch("app.secrets.randbelow", side_effect=[8, 9, 10]):
@@ -538,6 +583,8 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(result.location, "/ops/floor")
         self.assertEqual(self.client.get("/ops/orders").status_code, 200)
         self.assertEqual(other.get("/ops/orders").location, "/ops/login")
+
+        self.assertEqual(self.begin_login(other, new).location, "/ops/verify")
 
     def test_short_existing_password_restricted_to_upgrade(self):
         with patch.dict(os.environ, RESTAURANT_PASSWORD="short-test"):
