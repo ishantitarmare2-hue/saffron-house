@@ -3,6 +3,9 @@ import json
 import os
 import re
 import secrets
+import sqlite3
+import app as restaurant
+from contextlib import closing
 import tempfile
 import unittest
 from pathlib import Path
@@ -10,6 +13,17 @@ from unittest.mock import patch
 
 from app import create_app, location_matches
 from time import time
+
+
+def set_zone(path, value='{"latitude":10,"longitude":20,"radius":40}'):
+    with closing(sqlite3.connect(path)) as conn, conn:
+        conn.execute("DELETE FROM settings WHERE key='dining_zone'")
+        if value is not None:
+            conn.execute("INSERT INTO settings VALUES('dining_zone',?)", (value,))
+
+
+def at_table():
+    return dict(latitude=10, longitude=20, accuracy=5, located_at=int(restaurant.time()*1000))
 
 
 def issue_code(staff, table=1):
@@ -23,7 +37,7 @@ def check_in(staff, guest, path, table=1):
     guest.get(path)
     with guest.session_transaction() as session:
         csrf = session["csrf"]
-    return guest.post(path + "/check-in", data=dict(csrf=csrf, code=issue_code(staff, table)))
+    return guest.post(path + "/check-in", data=dict(**at_table(), csrf=csrf, code=issue_code(staff, table)))
 
 
 class SecurityTests(unittest.TestCase):
@@ -37,6 +51,7 @@ class SecurityTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.app = create_app(self.db)
         self.app.testing = True
+        set_zone(self.db)
         self.client = self.app.test_client()
 
     def csrf(self, client):
@@ -64,6 +79,25 @@ class SecurityTests(unittest.TestCase):
             self.assertFalse(location_matches(zone, {**point, **change}, 100))
         self.assertFalse(location_matches(zone, {}, 100))
 
+    def test_missing_or_invalid_zone_blocks_existing_access(self):
+        staff, guest = self.app.test_client(), self.client
+        self.login(staff)
+        path = guest.get("/m/1").location
+        check_in(staff, guest, path)
+        code = issue_code(staff)
+        for value in (None, "invalid", "{}", '{"latitude":10,"longitude":20,"radius":999}'):
+            set_zone(self.db, value)
+            self.assertIn("Ordering paused", guest.get(path).text)
+            for action in ("check-in", "order", "redeem"):
+                data = dict(**at_table(), code=code, csrf=self.csrf(guest))
+                response = guest.post(path+"/"+action, data=data)
+                self.assertEqual(response.status_code, 403)
+                self.assertIn("Ordering paused", response.text)
+        trial = staff.get("/ops/location?test=1")
+        self.assertIn("Allowed", trial.text)
+        self.assertEqual(trial.text.count("Blocked"), 2)
+        self.assertIn("Ordering paused", guest.get(path).text)
+
     def test_location_setup_and_repeat_verification(self):
         staff, guest = self.app.test_client(), self.client
         self.login(staff)
@@ -73,9 +107,12 @@ class SecurityTests(unittest.TestCase):
         config = dict(csrf=self.csrf(staff), latitude=10, longitude=20, radius=40,
                       current_password=self.password)
         for bad in [dict(current_password="incorrect"), dict(radius=999), dict(latitude="NaN")]:
-            staff.post("/ops/location", data={**config, **bad})
-            self.assertNotIn("location.js", guest.get(path).text)
+            failed = staff.post("/ops/location", data={**config, **bad})
+            self.assertEqual(failed.status_code, 422)
+            self.assertIn("Save unconfirmed", failed.text)
+            self.assertIn('id="open-basket"', guest.get(path).text)
         saved = staff.post("/ops/location", data=config, follow_redirects=True)
+        self.assertIn("Location saved and verified", saved.text)
         self.assertIn("Location checks active", saved.text)
         self.assertIn("geolocation=(self)", saved.headers["Permissions-Policy"])
         menu = guest.get(path)
@@ -164,7 +201,7 @@ class SecurityTests(unittest.TestCase):
         staff = self.app.test_client()
         self.login(staff)
         check_in(staff, self.client, path)
-        data = dict(csrf=self.csrf(self.client), visit="seating-0", guests=1,
+        data = dict(**at_table(), csrf=self.csrf(self.client), visit="seating-0", guests=1,
                     cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Mild")]))
         for _ in range(15):
             data["request_id"] = secrets.token_urlsafe(18)
@@ -195,7 +232,7 @@ class SecurityTests(unittest.TestCase):
         for client, url, allowed in [(guest, second, False), (guest, path, True), (other, path, False)]:
             page = client.get(url)
             self.assertNotIn(code, page.text)
-            result = client.post(url + "/check-in", data=dict(code=code, csrf=self.csrf(client)), follow_redirects=True)
+            result = client.post(url + "/check-in", data=dict(**at_table(), code=code, csrf=self.csrf(client)), follow_redirects=True)
             self.assertEqual('id="open-basket"' in result.text, allowed)
         check_in(staff, other, path)
         for phone in [guest, other]:
@@ -211,12 +248,12 @@ class SecurityTests(unittest.TestCase):
         path = guest.get("/m/1").location
         guest.get(path)
         def enter(value):
-            return guest.post(path+"/check-in", data=dict(code=value, csrf=self.csrf(guest)), follow_redirects=True)
+            return guest.post(path+"/check-in", data=dict(**at_table(), code=value, csrf=self.csrf(guest)), follow_redirects=True)
         with patch("app.time", return_value=100000):
             code = issue_code(staff)
             wrong = "00000000" if code != "00000000" else "11111111"
             for _ in range(8):
-                guest.post(path+"/check-in", data=dict(code=wrong, csrf=self.csrf(guest)))
+                guest.post(path+"/check-in", data=dict(**at_table(), code=wrong, csrf=self.csrf(guest)))
             self.assertIn('id="check-in"', enter(code).text)
             code = issue_code(staff)
         with patch("app.time", return_value=100301):
@@ -234,7 +271,7 @@ class SecurityTests(unittest.TestCase):
         code = issue_code(staff)
         staff.post("/ops/action/close/1", data=dict(csrf=self.csrf(staff)))
         issue_code(staff)
-        guest.post(path+"/check-in", data=dict(csrf=self.csrf(guest), code=code))
+        guest.post(path+"/check-in", data=dict(**at_table(), csrf=self.csrf(guest), code=code))
         self.assertIn('id="check-in"', guest.get(path).text)
         self.assertEqual(guest.post(path+"/order", data=dict(csrf=self.csrf(guest))).status_code, 403)
 
@@ -249,7 +286,7 @@ class SecurityTests(unittest.TestCase):
             phone.get(path)
 
         def claim(phone):
-            phone.post(path + "/check-in", data=dict(code=code, csrf=self.csrf(phone)))
+            phone.post(path + "/check-in", data=dict(**at_table(), code=code, csrf=self.csrf(phone)))
             return 'id="open-basket"' in phone.get(path).text
 
         with ThreadPoolExecutor(2) as pool:

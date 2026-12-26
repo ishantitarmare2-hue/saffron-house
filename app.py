@@ -10,7 +10,7 @@ from functools import lru_cache
 from ipaddress import IPv4Address
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from json import dumps, loads
 from time import monotonic, time
@@ -583,39 +583,73 @@ def create_app(database=None, announce=False):
 
     def dining_zone():
         row = one("SELECT value FROM settings WHERE key='dining_zone'")
-        return loads(row["value"]) if row else None
+        if not row:
+            return None
+        try:
+            zone = loads(row["value"])
+            if any(type(zone[key]) not in (int, float) for key in ("latitude", "longitude", "radius")):
+                return None
+            coordinates(zone)
+            if type(zone["radius"]) is int and 10 <= zone["radius"] <= 100:
+                return zone
+        except (ValueError, KeyError, TypeError, OverflowError):
+            pass
+        return None
 
     def require_location():
         zone = dining_zone()
-        if zone and not location_matches(zone, request.form, time()):
+        if not zone:
+            abort(403, "Ordering paused. Staff must confirm the restaurant location first.")
+        if not location_matches(zone, request.form, time()):
             abort(403, "Location could not be verified. Return to the restaurant menu, allow precise location and retry at your table.")
 
     @app.route("/ops/location", methods=["GET", "POST"])
     def location_settings():
+        def failed(reason):
+            app.logger.warning("Location save failed: %s", reason)
+            return render_template("ops.html", tab="location", zone=dining_zone(),
+                                   save_error=reason), 422
+
         if request.method == "POST":
+            if os.getenv("RENDER") and not postgres_url:
+                return failed("Connect a persistent PostgreSQL database on Render before saving.")
             try:
-                lat, lon = coordinates(request.form)
+                lat, lon = coordinates({k: request.form[k].strip().replace(",", ".")
+                                        for k in ("latitude", "longitude")})
                 radius = int(request.form["radius"])
                 if not 10 <= radius <= 100:
                     raise ValueError
             except (KeyError, TypeError, ValueError):
-                flash("Enter valid coordinates and a radius of 10 to 100 metres.")
-                return redirect(url_for("location_settings"))
+                return failed("Enter valid coordinates and a radius of 10 to 100 metres.")
             record = check_staff_password()
             if not record:
-                flash("The staff password did not match. Location unchanged.")
-                return redirect(url_for("location_settings"))
+                return failed("The staff password did not match. Check it and retry.")
             with write() as conn:
                 if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
                     abort(403)
-                zone = dumps(dict(latitude=lat, longitude=lon, radius=radius))
+                revision = secrets.token_hex(12)
+                zone = dumps(dict(latitude=lat, longitude=lon, radius=radius, revision=revision,
+                                  saved_at=datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC")))
                 conn.execute("""INSERT INTO settings(key,value) VALUES('dining_zone',?)
                                 ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (zone,))
                 conn.execute("DELETE FROM table_codes")
                 conn.execute("DELETE FROM table_devices")
-            flash("Location verification enabled. Give seated guests fresh table codes.")
-            return redirect(url_for("location_settings"))
-        return render_template("ops.html", tab="location", zone=dining_zone())
+            # Confirm the committed revision on a separate request and connection.
+            return redirect(url_for("location_settings", saved=revision))
+        zone = dining_zone()
+        if request.args.get("saved"):
+            if not zone or zone.get("revision") != request.args["saved"]:
+                return failed("The saved version could not be confirmed. Check the current pin.")
+            flash("Location saved and verified. Give seated guests fresh table codes.")
+        simulation = None
+        if request.args.get("test") == "1":
+            now = time()
+            sample = dict(latitude=10, longitude=20, radius=40)
+            point = dict(latitude=10, longitude=20, accuracy=5, located_at=now*1000)
+            simulation = [("At the centre", location_matches(sample, point, now)),
+                          ("110 m away", location_matches(sample, dict(point, latitude=10.001), now)),
+                          ("Location unavailable", location_matches(sample, {}, now))]
+        return render_template("ops.html", tab="location", zone=zone, simulation=simulation)
 
     def check_in(table):
         code = request.form.get("code", "").strip()
@@ -1321,6 +1355,8 @@ def create_app(database=None, announce=False):
                     tab = "payments"
                 conn.execute("UPDATE payments SET confirmed=? WHERE id=? AND confirmed IS NULL AND visit_id IN (SELECT id FROM visits WHERE closed IS NULL)", (stamp, identifier))
             elif action == "table-code":
+                if not dining_zone():
+                    return redirect(url_for("location_settings"))
                 table = one("SELECT id FROM tables WHERE id=?", (identifier,))
                 if not table:
                     abort(404)
