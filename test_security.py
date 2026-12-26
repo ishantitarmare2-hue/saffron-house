@@ -103,7 +103,13 @@ class SecurityTests(unittest.TestCase):
         self.assertNotIn(self.csrf(guest), other.get(path).text)
         set_zone(self.db, None)
         self.assertNotIn('data-plus', guest.get(path).text)
-        with guest.get("/static/dishes/paneer.webp") as photo:
+
+    def test_public_photo_cache(self):
+        # Production photos are unpacked from web.zip during the Docker build.
+        self.app.static_folder = self.temp.name
+        Path(self.temp.name, "sample.webp").write_bytes(b"sample")
+        with self.client.get("/static/sample.webp") as photo:
+            self.assertEqual(photo.status_code, 200)
             self.assertEqual(photo.cache_control.max_age, 86400)
 
     def test_email_required_and_code_single_use(self):
