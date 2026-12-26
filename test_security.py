@@ -341,6 +341,48 @@ class SecurityTests(unittest.TestCase):
                 self.assertEqual(guest.post(path+"/"+action, data={**cart, **pos}).status_code, 403)
         self.assertEqual(guest.post(path+"/order", data={**cart, **point}).status_code, 302)
 
+    def test_background_refresh_does_not_extend_staff_session(self):
+        with patch("app.time", return_value=100000) as clock:
+            self.login(self.client)
+            for elapsed in (100, 900, 1799, 1800):
+                clock.return_value = 100000 + elapsed
+                response = self.client.get("/ops/orders", headers={"X-Saffron-Poll": "1"})
+                self.assertEqual(response.status_code, 200 if elapsed < 1800 else 302)
+            self.assertEqual(response.location, "/ops/login")
+
+    def test_sign_out_other_devices(self):
+        staff, other = self.client, self.app.test_client()
+        self.login(other)
+        self.login(staff)
+        self.assertIn("Other staff sessions · 1", staff.get("/ops/password").text)
+        action = "/ops/sign-out-others"
+        data = dict(csrf=self.csrf(staff), password="incorrect")
+        staff.post(action, data=data)
+        self.assertEqual(other.get("/ops/orders").status_code, 200)
+        data["password"] = self.password
+        response = staff.post(action, data=data, follow_redirects=True)
+        self.assertIn("Other staff sessions · 0", response.text)
+        self.assertEqual(other.get("/ops/payments").location, "/ops/login")
+        self.assertEqual(staff.get("/ops/floor").status_code, 200)
+
+    def test_form_provenance_and_shape(self):
+        from werkzeug.datastructures import MultiDict
+        c = self.client
+        c.get("/ops/login")
+        data = dict(csrf=self.csrf(c), password=self.password)
+        for header in ({"Origin":"https://other.example"}, {"Origin":"null"},
+                       {"Sec-Fetch-Site":"cross-site"}, {"Sec-Fetch-Site":"same-site"}):
+            self.assertEqual(c.post("/ops/login", data=data, headers=header).status_code, 403)
+        duplicate = MultiDict(list(data.items()) + [("csrf", data["csrf"])])
+        self.assertEqual(c.post("/ops/login", data=duplicate).status_code, 400)
+        self.assertEqual(c.post("/ops/login", json=data).status_code, 415)
+        self.assertEqual(c.post("/ops/login", data=data, headers={"Origin":"http://localhost",
+                         "Sec-Fetch-Site":"same-origin"}).location, "/ops/floor")
+        page = c.get("/ops/tables")
+        self.assertEqual(page.headers["Cross-Origin-Resource-Policy"], "same-origin")
+        self.assertIn("object-src 'none'", page.headers["Content-Security-Policy"])
+        self.assertIn("noindex", page.headers["X-Robots-Tag"])
+
     def test_sessions_expire_and_logout_revokes(self):
         client = self.client
         self.login(client)
