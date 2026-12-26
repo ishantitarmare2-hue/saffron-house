@@ -9,4 +9,5 @@ COPY templates/ templates/
 COPY static/ static/
 ENV RESTAURANT_HTTPS=1 TZ=Asia/Kolkata
 EXPOSE 8000
+USER 10001:10001
 CMD ["python", "cloud.py"]

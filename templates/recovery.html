@@ -16,9 +16,9 @@
     <form method="post" class="stack">
       {{ csrf() }}
       <input type="hidden" id="reset-token" name="token" value="{{ token|default('') }}">
-      <p class="login-subtitle">Use at least 8 characters. All staff devices will need to sign in again.</p>
-      <label>New password<input type="password" name="new_password" autocomplete="new-password" minlength="8" required></label>
-      <label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" minlength="8" required></label>
+      <p class="login-subtitle">Use a unique passphrase of 15–256 characters. All staff devices will need to sign in again.</p>
+      <label>New password<input type="password" name="new_password" autocomplete="new-password" minlength="15" maxlength="256" required></label>
+      <label>Confirm new password<input type="password" name="confirm_password" autocomplete="new-password" minlength="15" maxlength="256" required></label>
       <button class="button primary">Reset password</button>
     </form>
   {% elif not enabled %}

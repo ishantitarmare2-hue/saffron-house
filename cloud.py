@@ -28,4 +28,5 @@ def cloud_app():
 
 if __name__ == "__main__":
     serve(cloud_app(), host="0.0.0.0", port=int(os.environ.get("PORT", "8000")),
-          url_scheme="https", threads=8)
+          url_scheme="https", threads=8, max_request_body_size=32768,
+          max_request_header_size=16384, channel_timeout=60)
