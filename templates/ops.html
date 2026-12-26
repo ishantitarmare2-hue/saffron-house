@@ -7,29 +7,31 @@
 <div class="ops-shell">
   <aside class="sidebar">
     <div class="sidebar-brand-card">
-      <a class="brand" href="/ops/floor">
+      <a class="brand" href="{{ prefix }}/ops/floor">
         <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
         <span class="house-name">Saffron <em>House</em><small>{{ section_title }}</small></span>
       </a>
-      <span class="sidebar-status"><i class="live-dot" aria-hidden="true"></i>Service Live</span>
+      <span class="sidebar-status"><i class="live-dot" aria-hidden="true"></i>{{ 'Demo mode' if demo else 'Service Live' }}</span>
       <button type="button" id="staff-menu-toggle" aria-expanded="false" aria-controls="staff-nav staff-account" hidden>Menu</button>
     </div>
 
     <nav id="staff-nav" aria-label="Staff navigation">
       <p class="sidebar-section-label">Workspace</p>
-      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('tables','Table QR codes','ops-tables'),('location','Restaurant location','floor'),('password','Change password','lock')] %}
-      <a href="/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
+      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('tables','Table QR codes','ops-tables'),('location','Restaurant location','floor'),('password','Change password','lock')] if not demo or key not in ('tables','location','password') %}
+      <a href="{{ prefix }}/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
         <span class="sidebar-icon-well">{{ icon(ico, 'icon sidebar-icon') }}</span>
         <span>{{ label }}</span>
         {% if tab==key %}<span class="nav-indicator" aria-hidden="true"></span>{% endif %}
       </a>
       {% endfor %}
 
+      {% if not demo %}
       <p class="sidebar-section-label portal">Portal</p>
       <a href="{{ url_for('home') }}">
         <span class="sidebar-icon-well">{{ icon('ops-home', 'icon sidebar-icon') }}</span>
         <span>Restaurant home</span>
       </a>
+      {% endif %}
     </nav>
 
     <div class="sidebar-footer" id="staff-account">
@@ -105,12 +107,22 @@
         {% endfor %}
         <div class="actions">
           <button class="button primary">Save password</button>
-          <a class="button outline" href="/ops/floor">Cancel</a>
+          <a class="button outline" href="{{ prefix }}/ops/floor">Cancel</a>
         </div>
       </form>
     </section>
     {% elif tab == 'floor' %}
+    {% if demo %}
+    <p class="notice">Test orders only. Choose a table and select Get code to open its guest menu. Use Order desk to send orders to the kitchen, then serve them before paying.</p>
+    {% else %}
+    <section class="demo-start">
+      <div><h2>Demo mode</h2><p>Try a full service from order to receipt. No GPS or live sales. Starting again clears your previous demo.</p></div>
+      <form method="post" action="{{ url_for('start_demo') }}">
+        {{ csrf() }}<button class="button primary">Start demo</button>
+      </form>
+    </section>
     <p class="notice"><a href="{{ url_for('location_settings') }}">{{ 'Location checks active · ' ~ zone.radius ~ ' m' if zone else 'Ordering paused · Set restaurant location' }}</a></p>
+    {% endif %}
     <div data-live class="stack ops-stack">
       <div class="metrics">
         <article class="panel metric-card">
@@ -158,14 +170,14 @@
                 <div class="table-icon{{ ' dispatch-target' if dispatch and dispatch.table_id == table.id else '' }}"><span>T{{ '%02d'|format(table.id) }}</span></div>
                 <strong class="table-state">{{ state_label }}</strong>
                 {% set gate = access.get(table.visit_id) %}
-                {% if zone and gate and gate.code %}
+                {% if (zone or demo) and gate and gate.code %}
                 <div class="stack">
                   <small>One-time code</small>
                   <strong data-table-code="{{ table.id }}">{{ gate.code }}</strong>
                 </div>
                 {% endif %}
                 {% if gate %}<small>{{ gate.devices }} verified {{ 'phone' if gate.devices == 1 else 'phones' }}</small>{% endif %}
-                {% if zone %}{{ staff_action('table-code',table.id,'Replace code' if gate and gate.code else 'Get code','button primary compact') }}{% endif %}
+                {% if zone or demo %}{{ staff_action('table-code',table.id,'Replace code' if gate and gate.code else 'Get code','button primary compact') }}{% endif %}
                 <div class="table-spot-links">
                   {% if gate and (gate.devices or gate.code) %}
                   {{ staff_action('revoke-devices',table.visit_id,'Revoke access','text-button') }}

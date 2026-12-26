@@ -1,4 +1,4 @@
-<form class="ledger-filters" method="get" action="/ops/rewards" role="search">
+<form class="ledger-filters" method="get" action="{{ prefix }}/ops/rewards" role="search">
   <label>Customer
     <input type="search" name="q" value="{{ search }}" maxlength="40" placeholder="Rewards ID or quiz nickname">
   </label>
@@ -16,7 +16,7 @@
     </select>
   </label>
   <button class="button primary">Apply</button>
-  <a class="button outline" href="/ops/rewards">Reset</a>
+  <a class="button outline" href="{{ prefix }}/ops/rewards">Reset</a>
 </form>
 <section data-live class="ledger" aria-label="Customer rewards">
   <div class="ledger-overview">

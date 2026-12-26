@@ -8,6 +8,7 @@
   <title>{% block title %}Saffron House{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static',filename='style.css', v='07') }}">
   <script defer src="{{ url_for('static',filename='app.js') }}"></script>
+  {% if demo or tab == 'floor' %}<link rel="stylesheet" href="{{ url_for('static',filename='demo.css') }}">{% endif %}
   {% if geo_required or tab == 'location' %}
   <script defer src="{{ url_for('static',filename='location.js', v='19') }}"></script>
   {% endif %}
@@ -20,6 +21,20 @@
   {% endif %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
+  {% if demo %}
+  <nav class="demo-strip" aria-label="Demo controls">
+    <strong>Demo mode</strong>
+    <a href="{{ prefix }}/ops/floor">Floor</a>
+    <a href="{{ prefix }}/ops/orders">Order desk</a>
+    <a href="{{ prefix }}/ops/kitchen">Kitchen</a>
+    <a href="{{ prefix }}/ops/payments">Payments</a>
+    <a href="{{ url_for('customers') }}">Customer tables</a>
+    <form method="post" action="{{ url_for('exit_demo') }}">
+      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+      <button type="submit">Exit &amp; clear demo</button>
+    </form>
+  </nav>
+  {% endif %}
   {% block content %}{% endblock %}
 </body>
 </html>
