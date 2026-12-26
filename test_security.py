@@ -88,6 +88,24 @@ class SecurityTests(unittest.TestCase):
             return verify(client, self.inbox.code)
         return response
 
+    def test_menu_cache_keeps_table_access_private(self):
+        self.login(self.client)
+        guest, other = self.app.test_client(), self.app.test_client()
+        path = guest.get("/m/1").location
+        check_in(self.client, guest, path)
+        admitted = guest.get(path)
+        self.assertIn('data-plus', admitted.text)
+        self.assertEqual(admitted.cache_control.no_store, True)
+        for page in (other.get(path), guest.get("/m/2", follow_redirects=True)):
+            self.assertIn('class="dish-photo"', page.text)
+            self.assertNotIn('data-plus', page.text)
+            self.assertNotIn('id="open-basket"', page.text)
+        self.assertNotIn(self.csrf(guest), other.get(path).text)
+        set_zone(self.db, None)
+        self.assertNotIn('data-plus', guest.get(path).text)
+        with guest.get("/static/dishes/paneer.webp") as photo:
+            self.assertEqual(photo.cache_control.max_age, 86400)
+
     def test_email_required_and_code_single_use(self):
         c = self.client
         self.begin_login(c, "incorrect")
