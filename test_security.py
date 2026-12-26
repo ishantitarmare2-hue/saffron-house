@@ -8,7 +8,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app import create_app
+from app import create_app, location_matches
+from time import time
 
 
 def issue_code(staff, table=1):
@@ -51,6 +52,49 @@ class SecurityTests(unittest.TestCase):
         for value in ["", "~", "invalid", "é"]:
             self.assertEqual(self.client.post("/ops/login", data={"csrf": value}).status_code, 400)
         self.assertEqual(self.client.get("/ops/payments").location, "/ops/login")
+
+    def test_location_bounds_and_freshness(self):
+        zone = dict(latitude=10, longitude=20, radius=40)
+        point = dict(latitude=10, longitude=20, accuracy=5, located_at=100000)
+        self.assertTrue(location_matches(zone, point, 100))
+        for change in [dict(latitude=10.001), dict(longitude=20.001),
+                       dict(latitude=10.0003, accuracy=10), dict(latitude="nan"),
+                       dict(longitude="inf"), dict(accuracy=0), dict(accuracy=-4),
+                       dict(accuracy=51), dict(located_at=39000), dict(located_at=120000)]:
+            self.assertFalse(location_matches(zone, {**point, **change}, 100))
+        self.assertFalse(location_matches(zone, {}, 100))
+
+    def test_location_setup_and_repeat_verification(self):
+        staff, guest = self.app.test_client(), self.client
+        self.login(staff)
+        path = guest.get("/m/1").location
+        check_in(staff, guest, path)
+        self.assertEqual(guest.get("/ops/location").location, "/ops/login")
+        config = dict(csrf=self.csrf(staff), latitude=10, longitude=20, radius=40,
+                      current_password=self.password)
+        for bad in [dict(current_password="incorrect"), dict(radius=999), dict(latitude="NaN")]:
+            staff.post("/ops/location", data={**config, **bad})
+            self.assertNotIn("location.js", guest.get(path).text)
+        saved = staff.post("/ops/location", data=config, follow_redirects=True)
+        self.assertIn("Location checks active", saved.text)
+        self.assertIn("geolocation=(self)", saved.headers["Permissions-Policy"])
+        menu = guest.get(path)
+        self.assertIn("location.js", menu.text)
+        self.assertIn('id="check-in"', menu.text)
+        self.assertIn("geolocation=(self)", menu.headers["Permissions-Policy"])
+        self.assertIn("geolocation=()", guest.get("/customers").headers["Permissions-Policy"])
+        point = dict(latitude=10, longitude=20, accuracy=5, located_at=int(time()*1000))
+        outside = {**point, "latitude": 10.01}
+        data = dict(csrf=self.csrf(guest), code=issue_code(staff))
+        for pos in [{}, outside]:
+            self.assertEqual(guest.post(path+"/check-in", data={**data, **pos}).status_code, 403)
+        self.assertEqual(guest.post(path+"/check-in", data={**data, **point}).status_code, 302)
+        cart = dict(csrf=self.csrf(guest), visit="seating-0", guests=1, request_id=secrets.token_urlsafe(),
+                    cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Mild")]))
+        for action in ("order", "redeem"):
+            for pos in [{}, outside]:
+                self.assertEqual(guest.post(path+"/"+action, data={**cart, **pos}).status_code, 403)
+        self.assertEqual(guest.post(path+"/order", data={**cart, **point}).status_code, 302)
 
     def test_sessions_expire_and_logout_revokes(self):
         client = self.client

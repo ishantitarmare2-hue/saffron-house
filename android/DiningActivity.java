@@ -2,6 +2,9 @@ package com.saffronhouse.dining;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.Manifest;
+import android.content.pm.PackageManager;
+import android.webkit.GeolocationPermissions;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.print.PrintManager;
@@ -21,10 +24,14 @@ public class DiningActivity extends Activity {
     private String origin;
     private boolean showingError;
     private AppUpdates updates;
+    private static final int LOCATION_REQUEST = 718;
+    private static final String RESTAURANT = "https://saffron-house-2kro.onrender.com";
+    private GeolocationPermissions.Callback pendingLocation;
+    private String locationOrigin;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
-        origin = getPreferences(MODE_PRIVATE).getString("renderAddress", "https://saffron-house-2kro.onrender.com");
+        origin = getPreferences(MODE_PRIVATE).getString("renderAddress", RESTAURANT);
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setBackgroundColor(Color.rgb(73, 35, 46));
@@ -45,6 +52,7 @@ public class DiningActivity extends Activity {
         setContentView(layout);
         browser.getSettings().setJavaScriptEnabled(true);
         browser.getSettings().setDomStorageEnabled(true);
+        browser.getSettings().setGeolocationEnabled(true);
         browser.getSettings().setAllowFileAccess(false);
         browser.getSettings().setAllowContentAccess(false);
         browser.setWebViewClient(new WebViewClient() {
@@ -64,6 +72,27 @@ public class DiningActivity extends Activity {
             }
         });
         browser.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public void onGeolocationPermissionsShowPrompt(String site,
+                    GeolocationPermissions.Callback callback) {
+                if (!trustedLocationOrigin(site) || pendingLocation != null) {
+                    callback.invoke(site, false, false);
+                    return;
+                }
+                if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
+                    callback.invoke(site, true, false);
+                    return;
+                }
+                pendingLocation = callback;
+                locationOrigin = site;
+                requestPermissions(new String[]{Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION}, LOCATION_REQUEST);
+            }
+
+            @Override public void onGeolocationPermissionsHidePrompt() {
+                pendingLocation = null;
+                locationOrigin = null;
+            }
+
             @Override public boolean onJsPrompt(WebView view, String url, String message,
                     String value, android.webkit.JsPromptResult result) {
                 if (!url.startsWith(origin + "/ops/") || !"saffron-print".equals(message)) return false;
@@ -75,6 +104,24 @@ public class DiningActivity extends Activity {
         });
         browser.getSettings().setUserAgentString(browser.getSettings().getUserAgentString() + " SaffronHouse/1");
         if (state == null || browser.restoreState(state) == null) browser.loadUrl(origin + "/");
+    }
+
+    private boolean trustedLocationOrigin(String site) {
+        String page = browser.getUrl();
+        return RESTAURANT.equals(origin) && page != null && page.startsWith(RESTAURANT + "/")
+            && (RESTAURANT.equals(site) || (RESTAURANT + "/").equals(site));
+    }
+
+    @Override public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        super.onRequestPermissionsResult(request, permissions, results);
+        if (request != LOCATION_REQUEST || pendingLocation == null) return;
+        GeolocationPermissions.Callback callback = pendingLocation;
+        String site = locationOrigin;
+        pendingLocation = null;
+        locationOrigin = null;
+        boolean granted = results.length > 0 && trustedLocationOrigin(site)
+            && checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+        callback.invoke(site, granted, false);
     }
 
     private void addAction(LinearLayout bar, String label, View.OnClickListener action) {

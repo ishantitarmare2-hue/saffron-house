@@ -1,4 +1,5 @@
 import os
+import math
 import secrets
 from hashlib import sha256
 from urllib.request import Request, urlopen
@@ -367,6 +368,31 @@ def strong_password(value):
             and normalized not in {"password12345678", "saffronhouse123", "saffronhouse1234"})
 
 
+def coordinates(form):
+    lat, lon = float(form["latitude"]), float(form["longitude"])
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        raise ValueError
+    return lat, lon
+
+
+def location_matches(zone, form, now):
+    """Require the reported uncertainty circle to fit inside the dining area."""
+    try:
+        lat, lon = coordinates(form)
+        accuracy = float(form["accuracy"])
+        age = now - float(form["located_at"]) / 1000
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return False
+    if not (0 < accuracy <= 50 and -15 <= age <= 60):
+        return False
+    home = math.radians(zone["latitude"])
+    here = math.radians(lat)
+    half_delta = math.radians(lon - zone["longitude"]) / 2
+    a = math.sin((here - home) / 2)**2 + math.cos(here) * math.cos(home) * math.sin(half_delta)**2
+    distance = 12742000 * math.asin(math.sqrt(min(1, a)))
+    return distance + accuracy <= zone["radius"]
+
+
 def create_app(database=None, announce=False):
     app = Flask(__name__)
     hash_slots = BoundedSemaphore(2)
@@ -500,7 +526,8 @@ def create_app(database=None, announce=False):
         response.headers["Referrer-Policy"] = "no-referrer"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
-        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
+        geo = "(self)" if request.endpoint in ("guest", "location_settings") else "()"
+        response.headers["Permissions-Policy"] = f"camera=(), microphone=(), geolocation={geo}"
         if app.config["SESSION_COOKIE_SECURE"]:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -554,9 +581,46 @@ def create_app(database=None, announce=False):
                       WHERE v.table_id=? AND v.closed IS NULL AND d.device=? AND d.expires>?""",
                    (table["id"], digest(member_id()), int(time())))
 
+    def dining_zone():
+        row = one("SELECT value FROM settings WHERE key='dining_zone'")
+        return loads(row["value"]) if row else None
+
+    def require_location():
+        zone = dining_zone()
+        if zone and not location_matches(zone, request.form, time()):
+            abort(403, "Location could not be verified. Return to the restaurant menu, allow precise location and retry at your table.")
+
+    @app.route("/ops/location", methods=["GET", "POST"])
+    def location_settings():
+        if request.method == "POST":
+            try:
+                lat, lon = coordinates(request.form)
+                radius = int(request.form["radius"])
+                if not 10 <= radius <= 100:
+                    raise ValueError
+            except (KeyError, TypeError, ValueError):
+                flash("Enter valid coordinates and a radius of 10 to 100 metres.")
+                return redirect(url_for("location_settings"))
+            record = check_staff_password()
+            if not record:
+                flash("The staff password did not match. Location unchanged.")
+                return redirect(url_for("location_settings"))
+            with write() as conn:
+                if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
+                    abort(403)
+                zone = dumps(dict(latitude=lat, longitude=lon, radius=radius))
+                conn.execute("""INSERT INTO settings(key,value) VALUES('dining_zone',?)
+                                ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (zone,))
+                conn.execute("DELETE FROM table_codes")
+                conn.execute("DELETE FROM table_devices")
+            flash("Location verification enabled. Give seated guests fresh table codes.")
+            return redirect(url_for("location_settings"))
+        return render_template("ops.html", tab="location", zone=dining_zone())
+
     def check_in(table):
         code = request.form.get("code", "").strip()
         with write() as conn:
+            require_location()
             now = int(time())
             entry = one("""SELECT c.* FROM table_codes c JOIN visits v ON v.id=c.visit_id
                            WHERE v.table_id=? AND v.closed IS NULL AND c.expires>? AND c.failures<8""",
@@ -615,7 +679,7 @@ def create_app(database=None, announce=False):
                                headers={"Retry-After": str(wait)}, mimetype="text/plain"))
             conn.execute("INSERT INTO staff_attempts VALUES(?,?)", (nonce, now))
             record = one("SELECT value FROM settings WHERE key='password'")
-        password = request.form.get("current_password" if request.endpoint == "change_password" else "password", "")
+        password = request.form.get("current_password" if request.endpoint in ("change_password", "location_settings") else "password", "")
         with hash_slots:
             valid = record and check_password_hash(record["value"], password)
         if valid:
@@ -843,6 +907,7 @@ def create_app(database=None, announce=False):
         question = QUIZ[len(answers)] if len(answers) < len(QUIZ) else None
         return render_template(
             "guest.html", table=table, token=token, seating=seating, menu_sections=MENU_SECTIONS, dish_photos=DISH_PHOTOS,
+            geo_required=dining_zone() is not None,
             visit=visit, orders=orders, bill=bill,
             calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
@@ -865,6 +930,8 @@ def create_app(database=None, announce=False):
             visit = admitted_visit(table)
             if visit is None:
                 abort(403, "Ordering access is required. Reopen the menu and ask your server for a table code.")
+            if action in ("order", "redeem"):
+                require_location()
             stamp = int(time())
             visit_id = visit["id"]
             if request.form.get("visit") != str(visit_id) and request.form.get("visit") != seating_key(table):
@@ -1194,6 +1261,7 @@ def create_app(database=None, announce=False):
                 FROM visits v LEFT JOIN table_codes c ON c.visit_id=v.id AND c.expires>? AND c.failures<8
                 WHERE v.closed IS NULL""", (stamp, stamp))}
         return render_template("ops.html", tab=tab, tables=tables, access=access, orders=orders, calls=calls, dish_photos=DISH_PHOTOS,
+                               zone=dining_zone() if tab == "floor" else None,
                                payments=payments, reviews=reviews, sales=sales, count=count, links=links, wifi=guest_wifi() if tab == "tables" else None, guest_origin=origin, stamp=stamp, dispatch=dispatch)
 
     @app.post("/ops/action/<action>/<int:identifier>")

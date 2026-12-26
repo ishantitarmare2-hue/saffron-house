@@ -3,7 +3,7 @@
 {% block title %}{{ tab|title }} · Saffron House Operations{% endblock %}
 {% block body_class %}ops-page{% endblock %}
 {% block content %}
-{% set section_title = {'floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
+{% set section_title = {'floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password','location':'Restaurant location'}[tab] %}
 <div class="ops-shell">
   <aside class="sidebar">
     <div class="sidebar-brand-card">
@@ -17,7 +17,7 @@
 
     <nav id="staff-nav" aria-label="Staff navigation">
       <p class="sidebar-section-label">Workspace</p>
-      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('tables','Table QR codes','ops-tables'),('password','Change password','lock')] %}
+      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('tables','Table QR codes','ops-tables'),('location','Restaurant location','floor'),('password','Change password','lock')] %}
       <a href="/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
         <span class="sidebar-icon-well">{{ icon(ico, 'icon sidebar-icon') }}</span>
         <span>{{ label }}</span>
@@ -49,7 +49,7 @@
       </div>
       <div class="ops-heading-actions">
         <a class="button primary" href="{{ url_for('customers') }}">{{ icon('menu') }}<span>Customer ordering</span></a>
-        {% if tab not in ('tables','password') %}
+        {% if tab not in ('tables','password','location') %}
         <span class="live-label"><i aria-hidden="true"></i> Live updates</span>
         {% elif guest_origin %}
         <button type="button" class="button outline" data-print>{{ icon('print') }}<span>Print cards</span></button>
@@ -59,7 +59,25 @@
 
     {{ alerts() }}
 
-    {% if tab == 'password' %}
+    {% if tab == 'location' %}
+    <section class="panel password-panel stack">
+      <p class="eyebrow">Dine-in security</p>
+      <h2>{{ 'Location checks active' if zone else 'Set your dining area' }}</h2>
+      <p>{% if zone %}Current radius is {{ zone.radius }} metres.{% else %}Only table codes are active until you save a location.{% endif %}
+        Check-in, ordering and reward redemption require a fresh location inside the circle once enabled.</p>
+      <form class="stack" method="post">
+        {{ csrf() }}
+        <button type="button" id="locate-restaurant" class="button outline">Use my current location</button>
+        <p id="position-info" role="status">Use this button only at the centre of your dining room, or enter the coordinates from your map pin.</p>
+        <label>Latitude<input type="number" step="any" min="-90" max="90" name="latitude" value="{{ zone.latitude if zone else '' }}" required></label>
+        <label>Longitude<input type="number" step="any" min="-180" max="180" name="longitude" value="{{ zone.longitude if zone else '' }}" required></label>
+        <label>Radius in metres (10–100)<input type="number" name="radius" min="10" max="100" value="{{ zone.radius if zone else 40 }}" required></label>
+        <label>Staff password<input type="password" name="current_password" autocomplete="current-password" required></label>
+        <p>Saving disconnects all guest phones and cancels unused codes. Orders and bills stay open.</p>
+        <button class="button primary">Save and enforce location</button>
+      </form>
+    </section>
+    {% elif tab == 'password' %}
     <section class="panel password-panel">
       <h2>Staff sign-in</h2>
       <p>Use a unique passphrase of 15–256 characters. Other staff devices will need to sign in again.</p>
@@ -82,6 +100,7 @@
       </form>
     </section>
     {% elif tab == 'floor' %}
+    <p class="notice"><a href="{{ url_for('location_settings') }}">{{ 'Location checks active · ' ~ zone.radius ~ ' m' if zone else 'Location checks off · Set restaurant location' }}</a></p>
     <div data-live class="stack ops-stack">
       <div class="metrics">
         <article class="panel metric-card">
