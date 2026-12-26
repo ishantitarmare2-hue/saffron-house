@@ -322,6 +322,12 @@ CREATE TABLE IF NOT EXISTS quiz_answers(visit_id INTEGER NOT NULL REFERENCES vis
     round INTEGER NOT NULL, nickname TEXT NOT NULL, correct INTEGER NOT NULL, PRIMARY KEY(visit_id,member_id,round));
 CREATE TABLE IF NOT EXISTS reviews(visit_id INTEGER PRIMARY KEY REFERENCES visits(id),
     stars INTEGER NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE INDEX IF NOT EXISTS orders_by_visit ON orders(visit_id, id);
+CREATE INDEX IF NOT EXISTS orders_by_time ON orders(created);
+CREATE INDEX IF NOT EXISTS items_by_order ON items(order_id, id);
+CREATE INDEX IF NOT EXISTS calls_by_visit ON calls(visit_id, id);
+CREATE INDEX IF NOT EXISTS payments_by_confirmation ON payments(confirmed);
+CREATE INDEX IF NOT EXISTS visits_by_table ON visits(table_id, id);
 """
 
 
@@ -429,6 +435,22 @@ def create_app(database=None, announce=False):
             app.config["TRUSTED_HOSTS"] = [host for host in hosts if host]
 
     postgres_url = os.environ.get("DATABASE_URL") if database is None else None
+    def busy_response(error):
+        app.logger.warning("Temporary database unavailability (%s)", type(error).__name__)
+        return Response("Service temporarily busy. Check your orders before retrying in a few seconds.",
+                        status=503, mimetype="text/plain", headers={"Retry-After": "5"})
+
+    if postgres_url:
+        from postgres_store import make_pool, PostgresStore, TRANSIENT_ERRORS
+        pool = app.extensions["postgres_pool"] = make_pool(postgres_url)
+        for error in TRANSIENT_ERRORS:
+            app.register_error_handler(error, busy_response)
+
+    @app.errorhandler(sqlite3.OperationalError)
+    def sqlite_busy(error):
+        if getattr(error, "sqlite_errorcode", 0) & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            return busy_response(error)
+        raise error
     # The Render service runs a single threaded-pool Waitress process. Each demo
     # has a private in-memory database. Never fall back to live data on expiry.
     demos = {}
@@ -441,8 +463,7 @@ def create_app(database=None, announce=False):
         if g.get("demo"):
             return g.practice_db
         if postgres_url and "db" not in g:
-            from postgres_store import PostgresStore
-            g.db = PostgresStore(postgres_url)
+            g.db = PostgresStore(pool, starting=g.get("starting", False))
 
         if "db" not in g:
             g.db = sqlite3.connect(app.config["DATABASE"], isolation_level=None)
@@ -468,13 +489,15 @@ def create_app(database=None, announce=False):
     @contextmanager
     def write():
         connection = db()
-        if postgres_url and not g.get("demo"):
-            connection.execute("BEGIN")
-            # Serialize check-then-write operations across restaurant workers.
-            connection.execute("SELECT pg_advisory_xact_lock(713592)")
-        else:
-            connection.execute("BEGIN IMMEDIATE")
         try:
+            if postgres_url and not g.get("demo"):
+                connection.execute("BEGIN")
+                if not g.get("starting"):
+                    connection.execute("SET LOCAL lock_timeout = '5s'")
+                    connection.execute("SET LOCAL statement_timeout = '10s'")
+                connection.execute("SELECT pg_advisory_xact_lock(713592)")
+            else:
+                connection.execute("BEGIN IMMEDIATE")
             # Recheck after acquiring the write lock. A password change or
             # remote sign-out may have revoked a queued staff request.
             if g.get("staff_key") and not g.get("demo"):
@@ -489,6 +512,7 @@ def create_app(database=None, announce=False):
             raise
 
     with app.app_context():
+        g.starting = True
         if not postgres_url:
             db().execute("PRAGMA journal_mode=WAL")
             db().executescript(SCHEMA)
@@ -868,13 +892,27 @@ def create_app(database=None, announce=False):
                 flash("Code unavailable or incorrect. Ask your server for a fresh table code.")
         return redirect(url_for("guest", token=table["token"]))
 
+    def attach_details(orders, kitchen=False):
+        # Batch by order ID to keep query size bounded, including on SQLite.
+        for start in range(0, len(orders), 400):
+            group = {o["id"]: o for o in orders[start:start+400]}
+            ids = tuple(group)
+            placeholders = ",".join("?" for _ in ids)
+            for order in group.values():
+                order.update(items=[], tickets={}, total=0)
+            for item in all_rows(f"SELECT * FROM items WHERE order_id IN ({placeholders}) ORDER BY order_id,id", ids):
+                order = group[item["order_id"]]
+                order["items"].append(item)
+                order["total"] += item["unit"] * item["qty"]
+            if kitchen:
+                for ticket in all_rows(f"SELECT * FROM tickets WHERE order_id IN ({placeholders})", ids):
+                    group[ticket["order_id"]]["tickets"][ticket["station"]] = ticket
+
     def orders_for(visit_id):
         orders = [dict(row) for row in all_rows("""SELECT o.*, COALESCE(om.redeemed,0) AS redeemed
             FROM orders o LEFT JOIN order_members om ON om.order_id=o.id
             WHERE o.visit_id=? ORDER BY o.id DESC""", (visit_id,))]
-        for order in orders:
-            order["items"] = all_rows("SELECT * FROM items WHERE order_id=? ORDER BY id", (order["id"],))
-            order["total"] = sum(item["unit"] * item["qty"] for item in order["items"])
+        attach_details(orders)
         return orders
 
     @app.get("/")
@@ -966,6 +1004,7 @@ def create_app(database=None, announce=False):
             conn.execute("INSERT INTO staff_login_codes VALUES(?,?,?,?,?,?)",
                          (digest(challenge), verifier(challenge, code), now, 0, upgrade, digest(address)))
         # Do not hold a database write lock during the network request.
+        close_db(None)
         session.pop("pending_login", None)
         try:
             send_staff_code(address, code)
@@ -1035,6 +1074,7 @@ def create_app(database=None, announce=False):
                     if recent["n"] >= 3 or (recent["last"] and recent["last"] > now - 60):
                         return redirect(url_for("forgot_password", sent=1))
                     conn.execute("INSERT INTO staff_resets VALUES(?,?,?)", (digest(token), now, digest(address)))
+                close_db(None)
                 link = origin + url_for("reset_staff_password") + "#" + token
                 payload = {
                     "from": os.getenv("STAFF_MAIL_FROM", "Saffron House <onboarding@resend.dev>"),
@@ -1207,26 +1247,31 @@ def create_app(database=None, announce=False):
         table = table_by_token(token)
         seating = seating_key(table)
         visit = admitted_visit(table)
-        orders = orders_for(visit["id"]) if visit else []
-        bill = [item for order in reversed(orders) if order["status"] != "Declined" for item in order["items"]]
-        calls = all_rows("SELECT * FROM calls WHERE visit_id=? ORDER BY id DESC", (visit["id"],)) if visit else []
-        payments = all_rows("SELECT * FROM payments WHERE visit_id=? ORDER BY part", (visit["id"],)) if visit else []
-        review = one("SELECT * FROM reviews WHERE visit_id=?", (visit["id"],)) if visit else None
-        total = sum(item["unit"] * item["qty"] for item in bill)
-        can_pay = bool(bill) and all(order["status"] in ("Served", "Declined") for order in orders)
         tab = request.args.get("view", "menu")
         if not visit or tab not in ("menu", "orders", "service", "bill", "extras"):
             tab = "menu"
-        tip = one("SELECT percent FROM tips WHERE visit_id=?", (visit["id"],)) if visit else None
+        if tab in ("orders", "bill"):
+            orders = orders_for(visit["id"])
+        else:
+            orders = all_rows("SELECT status FROM orders WHERE visit_id=? AND status NOT IN ('Served','Declined')",
+                              (visit["id"],)) if visit else []
+        bill = [item for order in reversed(orders) if order["status"] != "Declined"
+                for item in order["items"]] if tab == "bill" else []
+        calls = all_rows("SELECT * FROM calls WHERE visit_id=? ORDER BY id DESC", (visit["id"],)) if visit else []
+        payments = all_rows("SELECT * FROM payments WHERE visit_id=? ORDER BY part", (visit["id"],)) if tab == "bill" else []
+        review = one("SELECT * FROM reviews WHERE visit_id=?", (visit["id"],)) if tab == "bill" else None
+        total = sum(item["unit"] * item["qty"] for item in bill)
+        can_pay = bool(bill) and all(order["status"] in ("Served", "Declined") for order in orders)
+        tip = one("SELECT percent FROM tips WHERE visit_id=?", (visit["id"],)) if tab == "bill" else None
         tip = tip["percent"] if tip else 0
         member = member_id()
         rankings = standings(table, member) if tab == "extras" else None
         earned = one("""SELECT SUM(om.awarded) AS points FROM order_members om JOIN orders o ON o.id=om.order_id
-                        WHERE om.member_id=? AND o.visit_id=?""", (member, visit["id"] if visit else 0))["points"] or 0
+                        WHERE om.member_id=? AND o.visit_id=?""", (member, visit["id"]))["points"] if tab == "extras" else 0
         answers = all_rows("SELECT * FROM quiz_answers WHERE visit_id=? AND member_id=? ORDER BY round",
-                           (visit["id"], member)) if visit else []
+                           (visit["id"], member)) if tab == "extras" else []
         scores = all_rows("""SELECT MIN(nickname) AS nickname,SUM(correct) AS points FROM quiz_answers WHERE visit_id=?
-            GROUP BY member_id ORDER BY points DESC,nickname""", (visit["id"],)) if visit else []
+            GROUP BY member_id ORDER BY points DESC,nickname""", (visit["id"],)) if tab == "extras" else []
         question = QUIZ[len(answers)] if len(answers) < len(QUIZ) else None
         return render_template(
             "guest.html", table=table, token=token, seating=seating, menu_sections=MENU_SECTIONS, dish_photos=DISH_PHOTOS,
@@ -1523,16 +1568,24 @@ def create_app(database=None, announce=False):
 
     @app.get("/ops/payments")
     def payment_desk():
+        page = max(1, min(request.args.get("page", 1, type=int), 1000000))
+        size = 30
         payments = all_rows("""SELECT p.*, v.table_id, v.split, v.closed FROM payments p
             JOIN visits v ON v.id=p.visit_id
-            ORDER BY (p.confirmed IS NULL AND v.closed IS NULL) DESC, p.id DESC""")
+            ORDER BY (p.confirmed IS NULL AND v.closed IS NULL) DESC, p.id DESC
+            LIMIT ? OFFSET ?""", (size + 1, (page - 1) * size))
+        more = len(payments) > size
+        payments = payments[:size]
         bill_items = {}
-        for item in all_rows("""SELECT o.visit_id, i.* FROM items i JOIN orders o ON o.id=i.order_id
-            WHERE o.status='Served' AND EXISTS (SELECT 1 FROM payments p WHERE p.visit_id=o.visit_id)
-            ORDER BY o.id,i.id"""):
-            bill_items.setdefault(item["visit_id"], []).append(item)
+        visits = tuple({row["visit_id"] for row in payments})
+        if visits:
+            placeholders = ",".join("?" for _ in visits)
+            for item in all_rows(f"""SELECT o.visit_id, i.* FROM items i JOIN orders o ON o.id=i.order_id
+                WHERE o.status='Served' AND o.visit_id IN ({placeholders})
+                ORDER BY o.id,i.id""", visits):
+                bill_items.setdefault(item["visit_id"], []).append(item)
         return render_template("ops.html", tab="payments", payments=payments,
-                               bill_items=bill_items, dish_photos=DISH_PHOTOS)
+                               page=page, more=more, bill_items=bill_items, dish_photos=DISH_PHOTOS)
 
     @app.get("/ops/payments/<int:payment_id>/receipt")
     def receipt(payment_id):
@@ -1555,6 +1608,12 @@ def create_app(database=None, announce=False):
     @app.get("/ops/floor")
     def floor():
         tab = request.path.rsplit("/", 1)[-1]
+        if tab in ("orders", "kitchen"):
+            active = " AND o.status IN ('Cooking','Ready')" if tab == "kitchen" else ""
+            orders = [dict(row) for row in all_rows("""SELECT o.*, v.table_id FROM orders o
+                JOIN visits v ON v.id=o.visit_id WHERE v.closed IS NULL""" + active + " ORDER BY o.id DESC")]
+            attach_details(orders, kitchen=tab == "kitchen")
+            return render_template("ops.html", tab=tab, orders=orders, dish_photos=DISH_PHOTOS)
         stamp = int(time())
         start = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         tables = all_rows("""SELECT t.*,v.id AS visit_id,v.split,
@@ -1564,12 +1623,6 @@ def create_app(database=None, announce=False):
             (SELECT COUNT(*) FROM payments p WHERE p.visit_id=v.id AND p.confirmed IS NOT NULL) AS paid_parts,
             (SELECT COUNT(*) FROM calls c WHERE c.visit_id=v.id AND c.arrived IS NULL) AS waiting
             FROM tables t LEFT JOIN visits v ON v.table_id=t.id AND v.closed IS NULL ORDER BY t.id""")
-        orders = [dict(row) for row in all_rows("""SELECT o.*, v.table_id FROM orders o
-            JOIN visits v ON v.id=o.visit_id WHERE v.closed IS NULL ORDER BY o.id DESC""")]
-        for order in orders:
-            order["items"] = all_rows("SELECT * FROM items WHERE order_id=?", (order["id"],))
-            order["tickets"] = {row["station"]: row for row in all_rows("SELECT * FROM tickets WHERE order_id=?", (order["id"],))}
-            order["total"] = sum(row["qty"] * row["unit"] for row in order["items"])
         calls = all_rows("""SELECT c.*,v.table_id FROM calls c JOIN visits v ON v.id=c.visit_id
             WHERE v.closed IS NULL ORDER BY c.arrived IS NOT NULL,c.created DESC""")
         dispatch = next((call for call in calls if call["assigned"] and not call["arrived"]), None)
@@ -1597,7 +1650,7 @@ def create_app(database=None, announce=False):
                     for row in due:
                         issue_phone_invite(conn, row["table_id"])
             invites = {r["table_id"]: r for r in all_rows("SELECT * FROM phone_invite")}
-        return render_template("ops.html", tab=tab, tables=tables, access=access, orders=orders, calls=calls, dish_photos=DISH_PHOTOS,
+        return render_template("ops.html", tab=tab, tables=tables, access=access, calls=calls, dish_photos=DISH_PHOTOS,
                                invites=invites,
                                zone=dining_zone() if tab == "floor" else None,
                                payments=payments, reviews=reviews, sales=sales, count=count, links=links, wifi=guest_wifi() if tab == "tables" else None, guest_origin=origin, stamp=stamp, dispatch=dispatch)

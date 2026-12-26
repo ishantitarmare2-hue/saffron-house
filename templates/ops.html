@@ -286,6 +286,13 @@
 
     {% elif tab == 'payments' %}
     <section class="panel" data-live aria-label="Customer payments">
+      {% if more or page > 1 %}
+      <nav class="row" aria-label="Payment history pages">
+        {% if page > 1 %}<a class="button outline compact" href="{{ url_for('payment_desk', page=page-1) }}">Previous</a>{% endif %}
+        <span>Page {{ page }}</span>
+        {% if more %}<a class="button outline compact" href="{{ url_for('payment_desk', page=page+1) }}">Next</a>{% endif %}
+      </nav>
+      {% endif %}
       {% if payments %}
       <div class="payment-scroll">
         <table class="payment-records">

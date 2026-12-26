@@ -348,6 +348,36 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(phone.get(menu).status_code, 410)
             staff.post(prefix+"/exit", data=dict(csrf=csrf(floor)))
 
+    def test_payment_history_is_bounded_and_pages_keep_item_details(self):
+        self.login(self.client)
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            for i in range(1, 32):
+                conn.execute("INSERT INTO visits(id,table_id,opened,closed,split) VALUES(?,1,1,2,1)", (i,))
+                conn.execute("INSERT INTO payments(visit_id,part,amount,method,confirmed,payer) VALUES(?,1,100,'Cash',2,?)",
+                             (i, f"Guest-{i:02d}"))
+                conn.execute("INSERT INTO orders(id,visit_id,guests,status,created,request_id) VALUES(?,?,1,'Served',1,?)",
+                             (i, i, str(i)))
+                conn.execute("""INSERT INTO items(order_id,dish,size,spice,notes,qty,unit,station)
+                             VALUES(?,'Paneer','Full','Mild',?,1,100,'Curry')""", (i, f"Note-{i:02d}"))
+        first = self.client.get("/ops/payments").text
+        self.assertEqual(first.count('class="payment-main-row"'), 30)
+        self.assertIn("Note-31", first)
+        self.assertNotIn("Note-01", first)
+        self.assertIn("/ops/payments?page=2", first)
+        second = self.client.get("/ops/payments?page=2").text
+        self.assertEqual(second.count('class="payment-main-row"'), 1)
+        self.assertIn("Note-01", second)
+        self.assertNotIn("Note-31", second)
+
+    def test_busy_database_returns_retry_instead_of_crashing(self):
+        error = sqlite3.OperationalError("temporary lock")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        with patch("app.sqlite3.connect", side_effect=error), self.assertLogs(self.app.logger, level="WARNING"):
+            busy = self.client.get("/customers")
+        self.assertEqual(busy.status_code, 503)
+        self.assertEqual(busy.headers["Retry-After"], "5")
+        self.assertEqual(self.client.get("/customers").status_code, 200)
+
     def test_form_requires_session_and_valid_token(self):
         for value in ["", "~", "invalid", "é"]:
             self.assertEqual(self.client.post("/ops/login", data={"csrf": value}).status_code, 400)

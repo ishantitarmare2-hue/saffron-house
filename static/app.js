@@ -347,9 +347,11 @@ function updateDemoTimers() {
 }
 
 let refreshing = false;
+let pollAfter = 0;
+let retryDelay = 0;
 async function refresh() {
   const live = document.querySelector("[data-live]");
-  if (!live || refreshing || document.hidden) return;
+  if (!live || refreshing || document.hidden || Date.now() < pollAfter) return;
   // Selecting a customer link normally pauses polling. At expiry the link
   // is invalid, so allow the demo floor to replace it even while focused.
   const rotate = updateDemoTimers();
@@ -363,7 +365,13 @@ async function refresh() {
       location.replace("/ops/login");
       return;
     }
-    if (!response.ok || response.redirected) return;
+    if (!response.ok) {
+      retryDelay = Math.min(60000, Math.max(retryDelay * 2, 5000, Number(response.headers.get("Retry-After")) * 1000 || 0));
+      pollAfter = Date.now() + retryDelay + Math.random() * 1500;
+      return;
+    }
+    retryDelay = 0;
+    if (response.redirected) return;
     const next = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("[data-live]");
     if (next && !busy()) {
       live.replaceWith(next);
@@ -372,7 +380,8 @@ async function refresh() {
       renderTimers();
     }
   } catch {
-    // Retry on the next refresh interval.
+    retryDelay = Math.min(60000, retryDelay * 2 || 5000);
+    pollAfter = Date.now() + retryDelay + Math.random() * 1500;
   } finally {
     refreshing = false;
   }
@@ -470,7 +479,8 @@ clearSubmittedBasket();
 initializePayment();
 renderTimers();
 setInterval(renderTimers, 1000);
-setInterval(refresh, 4000);
+// Stagger devices that opened a menu at the same time.
+setInterval(refresh, 4000 + Math.random() * 800);
 if (document.querySelector("[data-qr-seconds]")) {
   updateDemoTimers();
   setInterval(() => { if (updateDemoTimers()) refresh(); }, 1000);
