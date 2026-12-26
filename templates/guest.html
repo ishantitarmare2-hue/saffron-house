@@ -19,6 +19,7 @@
   </div>
 </header>
 
+{% if visit %}
 <nav class="guest-nav" aria-label="Guest navigation">
   <div class="guest-nav-dock">
     {% for name,label,ico in [('menu','Menu','nav-menu'),('orders','Orders','nav-orders'),('service','Service','nav-service'),('extras','Extras','nav-extras'),('bill','Bill','nav-bill')] %}
@@ -33,9 +34,25 @@
     {% endfor %}
   </div>
 </nav>
+{% endif %}
 
 <main class="guest-width guest-main" data-token="{{ token }}" data-visit="{{ seating }}" data-deal-price="{{ deal_price }}">
   {{ alerts() }}
+  {% if not visit %}
+  <section class="panel stack" id="check-in">
+    <p class="eyebrow">Dine-in ordering · Table {{ '%02d'|format(table.id) }}</p>
+    <h2>Unlock ordering</h2>
+    <p>Browse the menu below. To order, ask your server for a one-time code for this phone. It expires in 5 minutes.</p>
+    <form class="stack" method="post" action="{{ url_for('guest_action', token=token, action='check-in') }}">
+      {{ csrf() }}
+      <label>Table code
+        <input name="code" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8"
+               autocomplete="one-time-code" placeholder="8 digits" required>
+      </label>
+      <button class="button primary" type="submit">Verify table {{ '%02d'|format(table.id) }}</button>
+    </form>
+  </section>
+  {% endif %}
 
   {% if tab == 'menu' %}
   <section class="guest-intro menu-cover">
@@ -130,7 +147,7 @@
         </div>
         <div class="dish-actions">
           <button type="button" class="add" aria-haspopup="dialog" aria-controls="dish-dialog" aria-label="View and customize {{ dish[0] }}" data-dish='{{ ([id] + dish|list)|tojson }}'>Customize</button>
-          {% if not visit or not visit.split %}
+          {% if visit and not visit.split %}
           <div class="dish-stepper" role="group" aria-label="{{ dish[0] }} quantity">
             <button type="button" data-minus aria-label="Remove one {{ dish[0] }}" disabled>−</button>
             <output aria-label="{{ dish[0] }} quantity">0</output>
@@ -152,7 +169,7 @@
 
   <a class="photo-credits" href="{{ url_for('static',filename='dishes/credits.html') }}">Menu photo credits</a>
 
-  {% if not visit or not visit.split %}
+  {% if visit and not visit.split %}
   <button type="button" class="button primary basket-button" id="open-basket" disabled>
     <span class="basket-cta-left">{{ icon('bill') }}<span>Review order</span></span>
     <span class="basket-pill" id="basket-count" aria-live="polite">0 items · ₹0</span>
@@ -183,7 +200,9 @@
           <input type="checkbox" id="dish-deal">
           <span><strong>Add Mango Lassi · {{ deal_price|money }} each</strong><small>Meal deal · contains milk</small></span>
         </label>
-        {% if not visit or not visit.split %}
+        {% if not visit %}
+        <p class="notice">Close this photo and enter your table code at the top of the menu to order.</p>
+        {% elif not visit.split %}
         <button class="button primary wide" id="add-dish">Add to order</button>
         {% else %}
         <p class="notice">This table has already started paying.</p>

@@ -281,6 +281,12 @@ CREATE TABLE IF NOT EXISTS tables(id INTEGER PRIMARY KEY, token TEXT UNIQUE NOT 
 CREATE TABLE IF NOT EXISTS visits(id INTEGER PRIMARY KEY, table_id INTEGER NOT NULL REFERENCES tables(id),
     opened INTEGER NOT NULL, closed INTEGER, split INTEGER);
 CREATE UNIQUE INDEX IF NOT EXISTS active_visit ON visits(table_id) WHERE closed IS NULL;
+CREATE TABLE IF NOT EXISTS table_codes(
+    visit_id INTEGER PRIMARY KEY REFERENCES visits(id), code TEXT NOT NULL,
+    expires BIGINT NOT NULL, failures INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS table_devices(
+    device TEXT PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id), expires BIGINT NOT NULL);
+CREATE INDEX IF NOT EXISTS devices_by_visit ON table_devices(visit_id);
 CREATE TABLE IF NOT EXISTS orders(id INTEGER PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id),
     status TEXT NOT NULL DEFAULT 'New', guests INTEGER NOT NULL, created INTEGER NOT NULL, sent INTEGER,
     request_id TEXT NOT NULL UNIQUE);
@@ -542,6 +548,31 @@ def create_app(database=None, announce=False):
             visit = visit_for(table)
         return visit
 
+    def admitted_visit(table):
+        # Tie access to the signed browser session and the current open visit.
+        return one("""SELECT v.* FROM visits v JOIN table_devices d ON d.visit_id=v.id
+                      WHERE v.table_id=? AND v.closed IS NULL AND d.device=? AND d.expires>?""",
+                   (table["id"], digest(member_id()), int(time())))
+
+    def check_in(table):
+        code = request.form.get("code", "").strip()
+        with write() as conn:
+            now = int(time())
+            entry = one("""SELECT c.* FROM table_codes c JOIN visits v ON v.id=c.visit_id
+                           WHERE v.table_id=? AND v.closed IS NULL AND c.expires>? AND c.failures<8""",
+                        (table["id"], now))
+            if entry and code.isascii() and secrets.compare_digest(entry["code"], code):
+                conn.execute("DELETE FROM table_codes WHERE visit_id=?", (entry["visit_id"],))
+                conn.execute("""INSERT INTO table_devices(device, visit_id, expires) VALUES(?,?,?)
+                                ON CONFLICT(device) DO UPDATE SET visit_id=excluded.visit_id, expires=excluded.expires""",
+                             (digest(member_id()), entry["visit_id"], now + 7200))
+                flash("Table verified. You can now order on this device.")
+            else:
+                if entry and len(code) == 8 and code.isascii() and code.isdigit():
+                    conn.execute("UPDATE table_codes SET failures=failures+1 WHERE visit_id=?", (entry["visit_id"],))
+                flash("Code unavailable or incorrect. Ask your server for a fresh table code.")
+        return redirect(url_for("guest", token=table["token"]))
+
     def orders_for(visit_id):
         orders = [dict(row) for row in all_rows("""SELECT o.*, COALESCE(om.redeemed,0) AS redeemed
             FROM orders o LEFT JOIN order_members om ON om.order_id=o.id
@@ -760,6 +791,8 @@ def create_app(database=None, announce=False):
         if request.method == "GET":
             if request.args.get("seating") != seating_key(table):
                 abort(409)
+            if not admitted_visit(table):
+                abort(403, "Verify your table before playing.")
             return standings(table, member)
         game = request.form.get("game", "")
         if game not in GAME_NAMES or game == "quiz":
@@ -772,7 +805,9 @@ def create_app(database=None, announce=False):
         with write() as conn:
             if request.form.get("seating") != seating_key(table):
                 abort(409)
-            visit = visit_for(table, create=True)
+            visit = admitted_visit(table)
+            if not visit:
+                abort(403, "Verify your table before playing.")
             ensure_member(conn, member)
             conn.execute("""INSERT INTO game_bests(visit_id,member_id,game,points) VALUES(?,?,?,?)
                 ON CONFLICT(visit_id,member_id,game) DO UPDATE SET points=excluded.points
@@ -784,7 +819,7 @@ def create_app(database=None, announce=False):
     def guest(token):
         table = table_by_token(token)
         seating = seating_key(table)
-        visit = visit_for(table)
+        visit = admitted_visit(table)
         orders = orders_for(visit["id"]) if visit else []
         bill = [item for order in reversed(orders) if order["status"] != "Declined" for item in order["items"]]
         calls = all_rows("SELECT * FROM calls WHERE visit_id=? ORDER BY id DESC", (visit["id"],)) if visit else []
@@ -793,7 +828,7 @@ def create_app(database=None, announce=False):
         total = sum(item["unit"] * item["qty"] for item in bill)
         can_pay = bool(bill) and all(order["status"] in ("Served", "Declined") for order in orders)
         tab = request.args.get("view", "menu")
-        if tab not in ("menu", "orders", "service", "bill", "extras"):
+        if not visit or tab not in ("menu", "orders", "service", "bill", "extras"):
             tab = "menu"
         tip = one("SELECT percent FROM tips WHERE visit_id=?", (visit["id"],)) if visit else None
         tip = tip["percent"] if tip else 0
@@ -821,13 +856,15 @@ def create_app(database=None, announce=False):
     @app.post("/t/<token>/<action>")
     def guest_action(token, action):
         table = table_by_token(token)
+        if action == "check-in":
+            return check_in(table)
         tab = {"order": "orders", "call": "service", "pay": "bill", "review": "bill", "quiz": "extras", "redeem": "extras"}.get(action)
         if not tab:
             abort(404)
         with write() as conn:
-            visit = visit_for(table, create=action in ("order", "call", "quiz", "redeem"))
+            visit = admitted_visit(table)
             if visit is None:
-                abort(409, "This table has no open visit.")
+                abort(403, "Ordering access is required. Reopen the menu and ask your server for a table code.")
             stamp = int(time())
             visit_id = visit["id"]
             if request.form.get("visit") != str(visit_id) and request.form.get("visit") != seating_key(table):
@@ -1150,7 +1187,13 @@ def create_app(database=None, announce=False):
         count = one("SELECT COUNT(*) AS count FROM orders WHERE created>=? AND status!='Declined'", (start,))["count"]
         origin = guest_origin() if tab == "tables" else ""
         links = {row["id"]: (origin or "") + url_for("guest", token=row["token"]) for row in tables}
-        return render_template("ops.html", tab=tab, tables=tables, orders=orders, calls=calls, dish_photos=DISH_PHOTOS,
+        access = {}
+        if tab == "floor":
+            access = {r["id"]: r for r in all_rows("""SELECT v.id, c.code,
+                (SELECT COUNT(*) FROM table_devices d WHERE d.visit_id=v.id AND d.expires>?) AS devices
+                FROM visits v LEFT JOIN table_codes c ON c.visit_id=v.id AND c.expires>? AND c.failures<8
+                WHERE v.closed IS NULL""", (stamp, stamp))}
+        return render_template("ops.html", tab=tab, tables=tables, access=access, orders=orders, calls=calls, dish_photos=DISH_PHOTOS,
                                payments=payments, reviews=reviews, sales=sales, count=count, links=links, wifi=guest_wifi() if tab == "tables" else None, guest_origin=origin, stamp=stamp, dispatch=dispatch)
 
     @app.post("/ops/action/<action>/<int:identifier>")
@@ -1209,9 +1252,26 @@ def create_app(database=None, announce=False):
                 if request.form.get("source") == "payments":
                     tab = "payments"
                 conn.execute("UPDATE payments SET confirmed=? WHERE id=? AND confirmed IS NULL AND visit_id IN (SELECT id FROM visits WHERE closed IS NULL)", (stamp, identifier))
+            elif action == "table-code":
+                table = one("SELECT id FROM tables WHERE id=?", (identifier,))
+                if not table:
+                    abort(404)
+                visit = visit_for(table, create=True)
+                conn.execute("DELETE FROM table_codes WHERE expires<=? OR failures>=8", (stamp,))
+                conn.execute("DELETE FROM table_devices WHERE expires<=?", (stamp,))
+                code = f"{secrets.randbelow(10**8):08d}"
+                conn.execute("""INSERT INTO table_codes(visit_id,code,expires) VALUES(?,?,?)
+                                ON CONFLICT(visit_id) DO UPDATE SET code=excluded.code,
+                                expires=excluded.expires, failures=0""", (visit["id"], code, stamp + 300))
+            elif action == "revoke-devices":
+                conn.execute("DELETE FROM table_devices WHERE visit_id=?", (identifier,))
+                conn.execute("DELETE FROM table_codes WHERE visit_id=?", (identifier,))
+                flash("Ordering access removed. The bill and orders are unchanged.")
             elif action == "close":
                 closed = conn.execute("UPDATE visits SET closed=? WHERE id=? AND closed IS NULL", (stamp, identifier))
                 if closed.rowcount:
+                    conn.execute("DELETE FROM table_devices WHERE visit_id=?", (identifier,))
+                    conn.execute("DELETE FROM table_codes WHERE visit_id=?", (identifier,))
                     pending = all_rows("""SELECT om.member_id, om.redeemed, o.id FROM order_members om
                         JOIN orders o ON o.id=om.order_id WHERE o.visit_id=? AND om.redeemed>0
                         AND o.status NOT IN ('Served','Declined')""", (identifier,))

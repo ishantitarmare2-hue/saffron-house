@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import create_app, QUIZ, MENU, REWARDS
+from test_security import check_in
 
 
 class TestGameRewards(unittest.TestCase):
@@ -28,6 +29,7 @@ class TestGameRewards(unittest.TestCase):
         with self.staff.session_transaction() as session:
             self.staff_csrf = session['csrf']
         self.url = self.c.get('/m/1').location
+        check_in(self.staff, self.c, self.url)
         self.c.get(self.url+'?view=extras')
         with self.c.session_transaction() as session:
             self.csrf = session['csrf']
@@ -91,6 +93,7 @@ class TestGameRewards(unittest.TestCase):
         self.redeem(8)
         self.action('close',1)
         self.play('echo',[1],status=409)
+        check_in(self.staff, self.c, self.url)
         new = self.c.get(self.url+'/games/standings?seating=seating-1').json
         self.assertEqual(new['balance'],120)
         self.assertEqual(new['wins'],{})
@@ -127,6 +130,7 @@ class TestGameRewards(unittest.TestCase):
         code = html.split('Rewards ID · ')[1].split('<')[0]
         self.redeem(8)
         other = self.staff.application.test_client()
+        check_in(self.staff, other, self.url)
         other.get(self.url+'?view=extras')
         with other.session_transaction() as other_session:
             csrf = other_session['csrf']
@@ -188,6 +192,7 @@ class TestGameRewards(unittest.TestCase):
         self.action('serve',2)
         self.action('close',1)
         self.action('reward-reject',2)
+        check_in(self.staff, self.c, self.url)
         self.assertEqual(self.c.get(self.url+'/games/standings?seating=seating-1').json['balance'],20)
 
     def test_simultaneous_decisions(self):
@@ -230,6 +235,7 @@ class TestGameRewards(unittest.TestCase):
         self.assertIn('No payment is needed',bill)
         self.assertEqual(self.wallet()['balance'],20)
         self.action('close',1)
+        check_in(self.staff, self.c, self.url)
         self.assertEqual(self.c.get(self.url+'/games/standings?seating=seating-1').json['balance'],20)
 
 
