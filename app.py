@@ -1,4 +1,5 @@
 import os
+import hmac
 import math
 import secrets
 from hashlib import sha256
@@ -275,6 +276,9 @@ CREATE TABLE IF NOT EXISTS staff_sessions(
     digest TEXT PRIMARY KEY, expires BIGINT NOT NULL, last_seen BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS staff_attempts(
     nonce TEXT PRIMARY KEY, stamp BIGINT NOT NULL);
+CREATE TABLE IF NOT EXISTS staff_login_codes(
+    challenge TEXT PRIMARY KEY, verifier TEXT NOT NULL, issued BIGINT NOT NULL,
+    attempts INTEGER NOT NULL, upgrade INTEGER NOT NULL, recipient_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS staff_resets(
     digest TEXT PRIMARY KEY, requested BIGINT NOT NULL, recipient_hash TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -393,6 +397,23 @@ def location_matches(zone, form, now):
     return distance + accuracy <= zone["radius"]
 
 
+def send_staff_code(address, code):
+    payload = {
+        "from": os.getenv("STAFF_MAIL_FROM", "Saffron House <onboarding@resend.dev>"),
+        "to": [address],
+        "subject": "Saffron House staff sign-in code",
+        "text": (f"Your Saffron House sign-in code is {code}. It expires in 5 minutes. "
+                 "Enter it only on the staff sign-in page. Never share it. "
+                 "If you did not sign in, change your staff password immediately.")
+    }
+    message = Request("https://api.resend.com/emails", data=dumps(payload).encode(),
+                      headers={"Authorization": "Bearer " + os.environ["RESEND_API_KEY"],
+                               "Content-Type": "application/json", "User-Agent": "SaffronHouse/1.0"})
+    with urlopen(message, timeout=12) as response:
+        if not 200 <= response.status < 300 or not loads(response.read()).get("id"):
+            raise OSError("Email provider did not accept the message")
+
+
 def create_app(database=None, announce=False):
     app = Flask(__name__)
     hash_slots = BoundedSemaphore(2)
@@ -478,6 +499,8 @@ def create_app(database=None, announce=False):
                 conn.execute("ALTER TABLE payments ADD COLUMN payer TEXT NOT NULL DEFAULT ''")
             conn.execute("INSERT INTO settings VALUES('secret',?) ON CONFLICT DO NOTHING", (secrets.token_hex(32),))
             app.secret_key = one("SELECT value FROM settings WHERE key='secret'")["value"]
+            if conn.execute("INSERT INTO settings VALUES('staff_otp_v1','enabled') ON CONFLICT DO NOTHING").rowcount:
+                conn.execute("DELETE FROM staff_sessions")
             if not one("SELECT 1 FROM settings WHERE key='password'"):
                 supplied = os.environ.get("RESTAURANT_PASSWORD")
                 if announce or supplied:
@@ -503,7 +526,7 @@ def create_app(database=None, announce=False):
                 if previous:
                     previous[1].close()
             db().execute("DELETE FROM staff_sessions WHERE digest=?", (digest(token),))
-        for field in ("staff", "staff_version", "upgrade_password"):
+        for field in ("staff", "staff_version", "upgrade_password", "email_verified"):
             session.pop(field, None)
 
     def start_staff_session(conn, upgrade=False):
@@ -514,7 +537,8 @@ def create_app(database=None, announce=False):
                      (digest(token), now + (600 if upgrade else 28800), now))
         identity = member_id()
         session.clear()
-        session.update(member=identity, staff=True, staff_token=token, upgrade_password=upgrade)
+        session.update(member=identity, staff=True, staff_token=token, upgrade_password=upgrade,
+                       email_verified=digest(recovery_email()))
         csrf_token()
 
     @app.before_request
@@ -545,13 +569,13 @@ def create_app(database=None, announce=False):
         if not demo_id and request.endpoint in ("home", "customers", "guest", "guest_action", "login"):
             end_staff_session()
         if demo_id or request.endpoint not in (None, "static", "home", "customers", "guest", "guest_action",
-                                    "game_standings", "login", "forgot_password", "reset_staff_password"):
+                                    "game_standings", "login", "verify_login", "forgot_password", "reset_staff_password"):
             now = int(time())
             token = session.get("staff_token")
             key = digest(token) if token else None
             active = key and one("SELECT last_seen FROM staff_sessions WHERE digest=? AND expires>? AND last_seen>?",
                                  (key, now, now - 1800))
-            if not active:
+            if not active or session.get("email_verified") != digest(recovery_email()):
                 end_staff_session()
                 return redirect(url_for("login"))
             g.staff_key = key
@@ -899,20 +923,93 @@ def create_app(database=None, announce=False):
         if request.method == "POST":
             record = check_staff_password()
             if record:
-                upgrade = not strong_password(request.form["password"])
-                with write() as conn:
-                    if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
-                        return redirect(url_for("login"))
-                    start_staff_session(conn, upgrade)
-                if upgrade:
-                    flash("Choose a stronger staff password before opening the workspace.")
-                    return redirect(url_for("change_password"))
-                return redirect(url_for("floor"))
+                return issue_login_code(record)
             flash("That password did not match.")
         return render_template("login.html")
 
+    def verifier(challenge, code):
+        return hmac.new(app.secret_key.encode(), f"staff-otp:{challenge}:{code}".encode(), sha256).hexdigest()
+
+    def pending_code(now):
+        key = digest(session.get("pending_login", ""))
+        return one("""SELECT * FROM staff_login_codes WHERE challenge=? AND issued>?
+                      AND attempts<5 AND verifier<>'' AND recipient_hash=?""",
+                   (key, now - 300, digest(recovery_email())))
+
+    def issue_login_code(record=None):
+        address = recovery_email()
+        if not address or not os.getenv("RESEND_API_KEY"):
+            return render_template("login.html", error="Staff email is not configured. Contact the owner."), 503
+        challenge = secrets.token_urlsafe(32)
+        with write() as conn:
+            now = int(time())
+            previous = pending_code(now)
+            if previous and now - previous["issued"] < 60:
+                flash("Wait one minute between code requests.")
+                return redirect(url_for("verify_login"))
+            if record is None:
+                if not previous:
+                    return redirect(url_for("login"))
+                upgrade = previous["upgrade"]
+            else:
+                if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
+                    return redirect(url_for("login"))
+                upgrade = int(not strong_password(request.form["password"]))
+            # Retain consumed reservations for the shared email delivery limit.
+            conn.execute("DELETE FROM staff_login_codes WHERE issued<=?", (now - 900,))
+            if one("SELECT COUNT(*) AS n FROM staff_login_codes")["n"] >= 8:
+                flash("Email limit reached. Try again later.")
+                return redirect(url_for("verify_login" if previous else "login"))
+            if previous:
+                conn.execute("UPDATE staff_login_codes SET verifier='' WHERE challenge=?", (previous["challenge"],))
+            code = f"{secrets.randbelow(1000000):06d}"
+            conn.execute("INSERT INTO staff_login_codes VALUES(?,?,?,?,?,?)",
+                         (digest(challenge), verifier(challenge, code), now, 0, upgrade, digest(address)))
+        # Do not hold a database write lock during the network request.
+        session.pop("pending_login", None)
+        try:
+            send_staff_code(address, code)
+        except (OSError, ValueError, AttributeError):
+            app.logger.error("Staff sign-in email delivery failed.")
+            db().execute("UPDATE staff_login_codes SET verifier='' WHERE challenge=?", (digest(challenge),))
+            return render_template("login.html", error="Could not send the sign-in code. Try again later."), 503
+        session.update(pending_login=challenge, csrf=secrets.token_urlsafe(24))
+        return redirect(url_for("verify_login"))
+
+    @app.route("/ops/verify", methods=["GET", "POST"])
+    def verify_login():
+        if not session.get("pending_login"):
+            return redirect(url_for("login"))
+        if request.method == "GET":
+            if pending_code(int(time())):
+                return render_template("login.html", verify=True)
+        elif request.form.get("action") == "resend":
+            return issue_login_code()
+        else:
+            code = request.form.get("code", "").strip()
+            with write() as conn:
+                row = pending_code(int(time()))
+                if row:
+                    valid = (len(code) == 6 and code.isascii() and code.isdigit() and
+                             secrets.compare_digest(row["verifier"], verifier(session["pending_login"], code)))
+                    if valid:
+                        conn.execute("UPDATE staff_login_codes SET verifier='' WHERE challenge=?", (row["challenge"],))
+                        start_staff_session(conn, bool(row["upgrade"]))
+                        if row["upgrade"]:
+                            flash("Choose a stronger staff password before opening the workspace.")
+                            return redirect(url_for("change_password"))
+                        return redirect(url_for("floor"))
+                    conn.execute("UPDATE staff_login_codes SET attempts=attempts+1 WHERE challenge=?", (row["challenge"],))
+                    if row["attempts"] < 4:
+                        flash("Incorrect code. Check the latest sign-in email.")
+                        return redirect(url_for("verify_login"))
+        session.pop("pending_login", None)
+        flash("Code expired or unavailable. Sign in again.")
+        return redirect(url_for("login"))
+
     def invalidate_staff_access(conn):
         conn.execute("DELETE FROM staff_sessions")
+        conn.execute("DELETE FROM staff_login_codes")
         conn.execute("DELETE FROM staff_attempts")
         conn.execute("DELETE FROM staff_resets")
 
@@ -1022,6 +1119,7 @@ def create_app(database=None, announce=False):
             if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
                 abort(403)
             conn.execute("DELETE FROM staff_sessions WHERE digest<>?", (g.staff_key,))
+            conn.execute("DELETE FROM staff_login_codes")
             conn.execute("DELETE FROM staff_resets")
         flash("Other staff sessions ended and outstanding password reset links cancelled.")
         return redirect(url_for("change_password"))

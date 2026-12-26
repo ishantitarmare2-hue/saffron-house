@@ -7,11 +7,12 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import create_app, QUIZ, MENU, REWARDS
-from test_security import check_in, at_table, set_zone
+from test_security import check_in, at_table, set_zone, mock_inbox, verify
 
 
 class TestGameRewards(unittest.TestCase):
     def setUp(self):
+        self.inbox = mock_inbox(self)
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         password = secrets.token_urlsafe(24)
@@ -26,6 +27,7 @@ class TestGameRewards(unittest.TestCase):
         with self.staff.session_transaction() as session:
             self.staff_csrf = session['csrf']
         self.staff.post('/ops/login', data=dict(csrf=self.staff_csrf, password=password))
+        verify(self.staff, self.inbox.code)
         self.staff.get('/ops/floor')
         with self.staff.session_transaction() as session:
             self.staff_csrf = session['csrf']
@@ -208,6 +210,7 @@ class TestGameRewards(unittest.TestCase):
             with client.session_transaction() as session:
                 csrf = session['csrf']
             client.post('/ops/login', data=dict(csrf=csrf, password=self.password))
+            verify(client, self.inbox.code)
             client.get('/ops/rewards')
             with client.session_transaction() as session:
                 csrf = session['csrf']
