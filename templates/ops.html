@@ -113,29 +113,40 @@
     </section>
     {% elif tab == 'floor' %}
     {% if demo %}
-    <p class="notice">Select Pair phone for a customer on another device, or Get code to try the menu here. Manage incoming orders at the Order desk.</p>
+    <p class="notice">Each phone scans its table’s QR code and taps Join table. Use Order desk to manage all tables together. No location needed.</p>
     {% else %}
     <section class="demo-start">
       <div><h2>Demo mode</h2><p>Try a full service from order to receipt. No GPS or live sales. Starting again clears your previous demo.</p></div>
       <form class="demo-options" method="post" action="{{ url_for('start_demo') }}">
-        {{ csrf() }}<button class="button primary" name="mode" value="phone">Start two-device demo</button>
+        {{ csrf() }}<button class="button primary" name="mode" value="multi">Start multi-phone demo</button>
         <button class="button outline">Start demo on this device</button>
       </form>
     </section>
     <p class="notice"><a href="{{ url_for('location_settings') }}">{{ 'Location checks active · ' ~ zone.radius ~ ' m' if zone else 'Ordering paused · Set restaurant location' }}</a></p>
     {% endif %}
     <div data-live class="stack ops-stack">
-      {% if invite %}
+      {% if demo %}
       <section class="panel demo-pair">
-        <img width="225" height="225" src="{{ url_for('phone_qr',v=invite.token) }}" alt="Customer demo QR for table {{ invite.table_id }}">
-        <div class="stack">
-          <p class="eyebrow">Two-device demo · Table {{ '%02d'|format(invite.table_id) }}</p>
-          <h2>Scan with your phone</h2>
-          <p>Open the QR link and tap Join table. Keep this dashboard open on your laptop. The link works once within five minutes.</p>
-          <label>Or share this customer link<input readonly value="{{ join_url }}" aria-label="Demo customer link"></label>
-          <form method="post" action="{{ url_for('pair_phone',identifier=invite.table_id) }}">
-            {{ csrf() }}<button class="button outline compact">Replace QR code</button>
-          </form>
+        <div class="row"><h2>Pair customer phones</h2><span class="count">{{ access.values()|sum(attribute='devices') }} connected</span></div>
+        <p>Each link works once for five minutes. To invite another phone at the same table, generate another code. Guests at the same table share a bill.</p>
+        <div class="demo-grid">
+          {% for table in tables %}
+          {% set invite = invites.get(table.id) %}
+          {% set connected = access[table.visit_id].devices if table.visit_id in access else 0 %}
+          <article id="pair-{{ table.id }}" class="demo-seat">
+            <h3>Table {{ '%02d'|format(table.id) }}</h3>
+            <small>{{ connected }} {{ 'phone' if connected == 1 else 'phones' }} connected</small>
+            {% if invite %}
+              {% if invite.svg %}<div class="demo-qr" role="img" aria-label="Customer demo QR for table {{ table.id }}">{{ invite.svg|safe }}</div>{% endif %}
+              <label>Customer link<input readonly value="{{ invite.link }}" aria-label="Customer link for table {{ table.id }}"></label>
+            {% else %}
+              <p>{{ 'Ready to order' if connected else 'No active link' }}</p>
+            {% endif %}
+            <form method="post" action="{{ url_for('pair_phone', identifier=table.id) }}">
+              {{ csrf() }}<button class="button outline compact">{{ 'Replace QR code' if invite else 'Add another phone' if connected else 'Pair phone' }}</button>
+            </form>
+          </article>
+          {% endfor %}
         </div>
       </section>
       {% endif %}
@@ -197,7 +208,7 @@
                   {% if demo %}<form method="post" action="{{ url_for('pair_phone',identifier=table.id) }}">
                     {{ csrf() }}<button class="text-button">Pair phone</button>
                   </form>{% endif %}
-                  {% if gate and (gate.devices or gate.code or (invite and invite.table_id == table.id)) %}
+                  {% if gate and (gate.devices or gate.code or table.id in invites) %}
                   {{ staff_action('revoke-devices',table.visit_id,'Revoke access','text-button') }}
                   {% endif %}
                   <a href="{{ links[table.id] }}">Guest menu</a>

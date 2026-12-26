@@ -414,7 +414,7 @@ def create_app(database=None, announce=False):
     demo_lock = Lock()
     demo_views = {"customers", "guest", "guest_action", "game_standings", "floor",
                   "staff_action", "payment_desk", "receipt", "reward_desk", "exit_demo",
-                  "phone_qr", "pair_phone", "join_phone"}
+                  "pair_phone", "join_phone"}
 
     def db():
         if g.get("demo"):
@@ -559,7 +559,8 @@ def create_app(database=None, announce=False):
                     connection.execute("PRAGMA foreign_keys=ON")
                     connection.executescript(SCHEMA)
                     connection.execute("""CREATE TABLE phone_invite(
-                        token TEXT PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id), expires INTEGER)""")
+                        table_id INTEGER PRIMARY KEY REFERENCES tables(id), token TEXT NOT NULL UNIQUE,
+                        expires INTEGER NOT NULL, link TEXT NOT NULL, svg TEXT NOT NULL)""")
                     connection.executemany("INSERT INTO tables VALUES(?,?)",
                                            [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
                 elif key not in demos or demos[key][0] != demo_id:
@@ -578,6 +579,11 @@ def create_app(database=None, announce=False):
 
     @app.post("/ops/demo")
     def start_demo():
+        if request.form.get("mode") == "multi":
+            with write() as conn:
+                for table in all_rows("SELECT id FROM tables"):
+                    issue_phone_invite(conn, table["id"])
+            return redirect(url_for("floor"))
         if request.form.get("mode") == "phone":
             return pair_phone(1)
         return staff_action("table-code", 1)
@@ -604,52 +610,47 @@ def create_app(database=None, announce=False):
             if request.endpoint == "guest_action" and request.view_args["action"] == "check-in":
                 abort(403)
 
+    def issue_phone_invite(conn, table_id):
+        token = secrets.token_urlsafe(16)
+        origin = guest_origin() or request.host_url.rstrip("/")
+        link = origin + url_for("join_phone", invitation=token)
+        # Keep QR images in the private demo so floor refreshes don't make six
+        # extra authenticated requests. Only the QR encoder supplies SVG markup.
+        svg = qr_svg(link) if len(link.encode()) <= 106 else ""
+        conn.execute("""INSERT INTO phone_invite VALUES(?,?,?,?,?)
+                        ON CONFLICT(table_id) DO UPDATE SET token=excluded.token,
+                        expires=excluded.expires,link=excluded.link,svg=excluded.svg""",
+                     (table_id, token, int(time()) + 300, link, svg))
+
     @app.post("/demo/<demo_id>/pair/<int:identifier>")
     def pair_phone(identifier):
         with write() as conn:
-            table = one("SELECT id FROM tables WHERE id=?", (identifier,))
-            if not table:
+            if not one("SELECT id FROM tables WHERE id=?", (identifier,)):
                 abort(404)
-            visit = visit_for(table, create=True)
-            conn.execute("DELETE FROM phone_invite")
-            conn.execute("INSERT INTO phone_invite VALUES(?,?,?)",
-                         (secrets.token_urlsafe(16), visit["id"], int(time()) + 300))
-        return redirect(url_for("floor"))
-
-    def phone_invite():
-        return one("""SELECT i.token, i.visit_id, v.table_id, t.token AS menu
-                      FROM phone_invite i JOIN visits v ON v.id=i.visit_id
-                      JOIN tables t ON t.id=v.table_id
-                      WHERE i.expires>? AND v.closed IS NULL""", (int(time()),))
-
-    def phone_link(invite):
-        origin = guest_origin() or request.host_url.rstrip("/")
-        return origin + url_for("join_phone", invitation=invite["token"])
-
-    @app.get("/demo/<demo_id>/phone.svg")
-    def phone_qr():
-        invite = phone_invite()
-        if not invite or request.args.get("v") != invite["token"]:
-            abort(410)
-        return Response(qr_svg(phone_link(invite)), mimetype="image/svg+xml")
+            issue_phone_invite(conn, identifier)
+        return redirect(url_for("floor", _anchor=f"pair-{identifier}"))
 
     @app.route("/demo/<demo_id>/join/<invitation>", methods=["GET", "POST"])
     def join_phone(invitation):
-        invite = phone_invite()
-        if not invite or invite["token"] != invitation:
+        invite = one("""SELECT t.id,t.token FROM phone_invite i JOIN tables t ON t.id=i.table_id
+                        WHERE i.token=? AND i.expires>?""", (invitation, int(time())))
+        if not invite:
             abort(410, "This link has expired or was already used. Ask staff for a new demo QR code.")
         if request.method == "GET":
-            return render_template("join_phone.html", table=invite["table_id"])
+            return render_template("join_phone.html", table=invite["id"])
         if session.get("staff_token") and digest(session["staff_token"]) in demos and (
                 demos[digest(session["staff_token"])][0] == g.demo):
             abort(400, "Open this link on a separate phone or browser.")
         with write() as conn:
-            conn.execute("DELETE FROM phone_invite")
+            if not conn.execute("DELETE FROM phone_invite WHERE token=? AND expires>?",
+                                (invitation, int(time()))).rowcount:
+                abort(410, "Ask staff for a new demo QR code.")
+            visit = visit_for(invite, create=True)
             conn.execute("""INSERT INTO table_devices(device,visit_id,expires) VALUES(?,?,?)
                             ON CONFLICT(device) DO UPDATE SET visit_id=excluded.visit_id, expires=excluded.expires""",
-                         (digest(member_id()), invite["visit_id"], int(time()) + 7200))
+                         (digest(member_id()), visit["id"], int(time()) + 7200))
         session["paired_demo"] = g.demo
-        return redirect(url_for("guest", token=invite["menu"]))
+        return redirect(url_for("guest", token=invite["token"]))
 
     def exit_demo():
         demos.pop(digest(session["staff_token"]))[1].close()
@@ -1440,9 +1441,11 @@ def create_app(database=None, announce=False):
                 (SELECT COUNT(*) FROM table_devices d WHERE d.visit_id=v.id AND d.expires>?) AS devices
                 FROM visits v LEFT JOIN table_codes c ON c.visit_id=v.id AND c.expires>? AND c.failures<8
                 WHERE v.closed IS NULL""", (stamp, stamp))}
-        invite = phone_invite() if g.get("demo") and tab == "floor" else None
+        invites = {}
+        if g.get("demo") and tab == "floor":
+            invites = {r["table_id"]: r for r in all_rows("SELECT * FROM phone_invite WHERE expires>?", (stamp,))}
         return render_template("ops.html", tab=tab, tables=tables, access=access, orders=orders, calls=calls, dish_photos=DISH_PHOTOS,
-                               invite=invite, join_url=phone_link(invite) if invite else None,
+                               invites=invites,
                                zone=dining_zone() if tab == "floor" else None,
                                payments=payments, reviews=reviews, sales=sales, count=count, links=links, wifi=guest_wifi() if tab == "tables" else None, guest_origin=origin, stamp=stamp, dispatch=dispatch)
 
@@ -1517,13 +1520,15 @@ def create_app(database=None, announce=False):
                                 expires=excluded.expires, failures=0""", (visit["id"], code, stamp + 300))
             elif action == "revoke-devices":
                 if g.get("demo"):
-                    conn.execute("DELETE FROM phone_invite WHERE visit_id=?", (identifier,))
+                    conn.execute("DELETE FROM phone_invite WHERE table_id IN (SELECT table_id FROM visits WHERE id=? AND closed IS NULL)", (identifier,))
                 conn.execute("DELETE FROM table_devices WHERE visit_id=?", (identifier,))
                 conn.execute("DELETE FROM table_codes WHERE visit_id=?", (identifier,))
                 flash("Ordering access removed. The bill and orders are unchanged.")
             elif action == "close":
                 closed = conn.execute("UPDATE visits SET closed=? WHERE id=? AND closed IS NULL", (stamp, identifier))
                 if closed.rowcount:
+                    if g.get("demo"):
+                        conn.execute("DELETE FROM phone_invite WHERE table_id IN (SELECT table_id FROM visits WHERE id=?)", (identifier,))
                     conn.execute("DELETE FROM table_devices WHERE visit_id=?", (identifier,))
                     conn.execute("DELETE FROM table_codes WHERE visit_id=?", (identifier,))
                     pending = all_rows("""SELECT om.member_id, om.redeemed, o.id FROM order_members om

@@ -129,14 +129,13 @@ class SecurityTests(unittest.TestCase):
             return re.search(r'readonly value="https://[^/]+(/demo/[^"]+/join/[^"]+)"', page.text)[1]
         link = invitation(floor)
         csrf = form_token(floor)
-        qr = re.search('src="([^"]+phone.svg[^"]+)"', floor.text)[1]
-        self.assertEqual(staff.get(qr).text, restaurant.qr_svg(os.environ["RESTAURANT_PUBLIC_URL"]+link))
-        self.assertEqual(phone.get(qr).location, "/ops/login")
+        self.assertIn(restaurant.qr_svg(os.environ["RESTAURANT_PUBLIC_URL"]+link), floor.text)
         with patch("app.time", return_value=time()+305):
             self.assertEqual(phone.get(link).status_code, 410)
+        staff.post(prefix+"/pair/1", data=dict(csrf=csrf))
         replacement = staff.post(prefix+"/pair/2", data=dict(csrf=csrf), follow_redirects=True)
         self.assertEqual(phone.get(link).status_code, 410)
-        link = invitation(replacement)
+        link = re.findall(r'readonly value="https://[^/]+(/demo/[^"]+/join/[^"]+)"', replacement.text)[1]
         join = phone.get(link)
         self.assertIn("Table 02", join.text)
         token = form_token(join)
@@ -151,7 +150,7 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(phone.post(prefix+"/exit", data=dict(csrf=token)).location, "/ops/login")
         first = staff.get(prefix+"/m/1").location
         self.assertEqual(phone.get(first).status_code, 410)
-        order = dict(csrf=token, visit="2", guests=1, request_id=secrets.token_urlsafe(),
+        order = dict(csrf=token, visit="1", guests=1, request_id=secrets.token_urlsafe(),
                      cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Hot", notes="Phone demo")]))
         self.assertEqual(phone.post(path+"/order", data=order).status_code, 302)
         self.assertIn("Phone demo", staff.get(prefix+"/ops/orders").text)
@@ -163,17 +162,73 @@ class SecurityTests(unittest.TestCase):
             action("ticket/1", station=restaurant.MENU[1][6], current=status)
         action("serve/1")
         self.assertIn("Phone demo", phone.get(path+"?view=bill").text)
-        self.assertEqual(phone.post(path+"/pay", data=dict(csrf=token, visit="2", split=1,
+        self.assertEqual(phone.post(path+"/pay", data=dict(csrf=token, visit="1", split=1,
                                                            method="UPI", payer="Phone guest")).status_code, 302)
         self.assertIn("Phone guest", staff.get(prefix+"/ops/payments").text)
         action("confirm/1", source="payments")
-        action("revoke-devices/2")
+        action("revoke-devices/1")
         self.assertEqual(phone.post(path+"/order", data=order).status_code, 410)
         new_link = invitation(staff.post(prefix+"/pair/1", data=dict(csrf=csrf), follow_redirects=True))
         staff.post(prefix+"/exit", data=dict(csrf=csrf))
         self.assertEqual(phone.get(new_link).status_code, 410)
         self.assertEqual(phone.get(path).status_code, 410)
         self.assertIn("Ordering paused", staff.get("/ops/floor").text)
+
+    @patch.dict(os.environ, RESTAURANT_PUBLIC_URL="https://saffron-house-2kro.onrender.com")
+    def test_six_demo_tables_concurrent_orders(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        set_zone(self.db, None)
+        staff = self.client
+        self.login(staff)
+        floor = staff.post("/ops/demo", data=dict(csrf=self.csrf(staff), mode="multi"),
+                           follow_redirects=True)
+        prefix = floor.request.path.split("/ops/")[0]
+        def token(page):
+            return re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
+        def links(page):
+            return re.findall(r'readonly value="https://[^/]+(/demo/[^"]+/join/[^"]+)"', page.text)
+        urls = links(floor)
+        self.assertEqual(len(set(urls)), 6)
+        for url in urls:
+            self.assertIn(restaurant.qr_svg(os.environ["RESTAURANT_PUBLIC_URL"]+url), floor.text)
+        csrf = token(floor)
+        refreshed = staff.post(prefix+"/pair/3", data=dict(csrf=csrf), follow_redirects=True)
+        self.assertEqual(links(refreshed)[:2], urls[:2])
+        self.assertEqual(links(refreshed)[3:], urls[3:])
+        self.assertEqual(self.app.test_client().get(urls[2]).status_code, 410)
+        ready = Barrier(6, timeout=15)
+        def diner(pair):
+            number, url = pair
+            phone = self.app.test_client()
+            join = phone.get(url)
+            self.assertIn(f"Table {number:02d}", join.text)
+            form = token(join)
+            path = phone.post(url, data=dict(csrf=form)).location
+            self.assertIn('id="open-basket"', phone.get(path).text)
+            ready.wait()
+            data = dict(csrf=form, visit="seating-0", guests=1, request_id=secrets.token_urlsafe(),
+                        cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Hot", notes=f"Diner {number}")]))
+            self.assertEqual(phone.post(path+"/order", data=data).status_code, 302)
+            return phone, path
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            guests = list(pool.map(diner, enumerate(links(refreshed), 1)))
+        desk = staff.get(prefix+"/ops/orders").text
+        for n, (phone, path) in enumerate(guests, 1):
+            self.assertIn(f"Diner {n}", desk)
+            self.assertIn(f">T{n:02d}</span>", desk)
+            self.assertEqual(re.findall(r"Diner [1-6]", phone.get(path+"?view=orders").text), [f"Diner {n}"])
+            self.assertEqual(phone.get(guests[n % 6][1]).status_code, 410)
+        self.assertNotIn("Diner ", staff.get("/ops/orders").text)
+        self.assertIn("6 connected", staff.get(prefix+"/ops/floor").text)
+        extra = staff.post(prefix+"/pair/1", data=dict(csrf=csrf), follow_redirects=True)
+        link = links(extra)[0]
+        another = self.app.test_client()
+        self.assertEqual(another.post(link, data=dict(csrf=token(another.get(link)))).location, guests[0][1])
+        self.assertIn("7 connected", staff.get(prefix+"/ops/floor").text)
+        staff.post(prefix+"/exit", data=dict(csrf=csrf))
+        for phone, path in guests:
+            self.assertEqual(phone.get(path).status_code, 410)
 
     def test_form_requires_session_and_valid_token(self):
         for value in ["", "~", "invalid", "é"]:

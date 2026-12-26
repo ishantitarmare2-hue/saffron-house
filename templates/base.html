@@ -8,7 +8,7 @@
   <title>{% block title %}Saffron House{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static',filename='style.css', v='07') }}">
   <script defer src="{{ url_for('static',filename='app.js') }}"></script>
-  {% if demo or tab == 'floor' %}<link rel="stylesheet" href="{{ url_for('static',filename='demo.css',v=2) }}">{% endif %}
+  {% if demo or tab == 'floor' %}<link rel="stylesheet" href="{{ url_for('static',filename='demo.css',v=3) }}">{% endif %}
   {% if geo_required or tab == 'location' %}
   <script defer src="{{ url_for('static',filename='location.js', v='19') }}"></script>
   {% endif %}
