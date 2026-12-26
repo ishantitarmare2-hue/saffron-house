@@ -88,6 +88,30 @@ class SecurityTests(unittest.TestCase):
             return verify(client, self.inbox.code)
         return response
 
+    def test_menu_cache_keeps_table_access_private(self):
+        self.login(self.client)
+        guest, other = self.app.test_client(), self.app.test_client()
+        path = guest.get("/m/1").location
+        check_in(self.client, guest, path)
+        admitted = guest.get(path)
+        self.assertIn('data-plus', admitted.text)
+        self.assertEqual(admitted.cache_control.no_store, True)
+        for page in (other.get(path), guest.get("/m/2", follow_redirects=True)):
+            self.assertIn('class="dish-photo"', page.text)
+            self.assertNotIn('data-plus', page.text)
+            self.assertNotIn('id="open-basket"', page.text)
+        self.assertNotIn(self.csrf(guest), other.get(path).text)
+        set_zone(self.db, None)
+        self.assertNotIn('data-plus', guest.get(path).text)
+
+    def test_public_photo_cache(self):
+        # Production photos are unpacked from web.zip during the Docker build.
+        self.app.static_folder = self.temp.name
+        Path(self.temp.name, "sample.webp").write_bytes(b"sample")
+        with self.client.get("/static/sample.webp") as photo:
+            self.assertEqual(photo.status_code, 200)
+            self.assertEqual(photo.cache_control.max_age, 86400)
+
     def test_email_required_and_code_single_use(self):
         c = self.client
         self.begin_login(c, "incorrect")

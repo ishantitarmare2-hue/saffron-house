@@ -17,6 +17,7 @@ from json import dumps, loads
 from time import monotonic, time
 from threading import BoundedSemaphore, Lock
 
+from markupsafe import Markup
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
 from table_codes import qr_svg, wifi_svg
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -734,6 +735,8 @@ def create_app(database=None, announce=False):
     def headers(response):
         if request.endpoint != "static":
             response.headers["Cache-Control"] = "no-store"
+        elif request.path.endswith(".webp") and response.status_code in (200, 304):
+            response.headers["Cache-Control"] = "public, max-age=86400"
         # Keep table and invitation paths private while allowing browsers to
         # send a non-null Origin on same-origin form submissions.
         response.headers["Referrer-Policy"] = "strict-origin"
@@ -802,10 +805,13 @@ def create_app(database=None, announce=False):
 
     def dining_zone():
         row = one("SELECT value FROM settings WHERE key='dining_zone'")
-        if not row:
+        return parse_zone(row["value"] if row else None)
+
+    def parse_zone(value):
+        if not value:
             return None
         try:
-            zone = loads(row["value"])
+            zone = loads(value)
             if any(type(zone[key]) not in (int, float) for key in ("latitude", "longitude", "radius")):
                 return None
             coordinates(zone)
@@ -1242,11 +1248,28 @@ def create_app(database=None, announce=False):
             bonus = credit_win(conn, visit["id"], member, game, points)
             return dict(standings(table, member), points=points, bonus=bonus)
 
+    @lru_cache(maxsize=2)
+    def menu_cards(can_order):
+        # Only public catalog data goes here. Never cache a guest page or session.
+        template = app.jinja_env.get_template("menu_cards.html")
+        return Markup(template.render(menu_sections=MENU_SECTIONS, can_order=can_order))
+
     @app.get("/t/<token>")
     def guest(token):
-        table = table_by_token(token)
-        seating = seating_key(table)
-        visit = admitted_visit(table)
+        # Resolve seating, admission and location in one fresh database snapshot.
+        state = one("""SELECT t.id, v.id AS visit_id, v.split,
+                       (SELECT MAX(id) FROM visits WHERE table_id=t.id AND closed IS NOT NULL) AS previous,
+                       (SELECT value FROM settings WHERE key='dining_zone') AS zone
+                       FROM tables t
+                       LEFT JOIN table_devices d ON d.device=? AND d.expires>?
+                       LEFT JOIN visits v ON v.id=d.visit_id AND v.table_id=t.id AND v.closed IS NULL
+                       WHERE t.token=?""", (digest(member_id()), int(time()), token))
+        if state is None:
+            abort(404)
+        table = dict(id=state["id"], token=token)
+        seating = f"seating-{state['previous'] or 0}"
+        visit = dict(id=state["visit_id"], split=state["split"]) if state["visit_id"] else None
+        geo_required = not g.get("demo") and parse_zone(state["zone"]) is not None
         tab = request.args.get("view", "menu")
         if not visit or tab not in ("menu", "orders", "service", "bill", "extras"):
             tab = "menu"
@@ -1273,12 +1296,16 @@ def create_app(database=None, announce=False):
         scores = all_rows("""SELECT MIN(nickname) AS nickname,SUM(correct) AS points FROM quiz_answers WHERE visit_id=?
             GROUP BY member_id ORDER BY points DESC,nickname""", (visit["id"],)) if tab == "extras" else []
         question = QUIZ[len(answers)] if len(answers) < len(QUIZ) else None
+        demo_code = one("""SELECT code FROM table_codes c JOIN visits v ON v.id=c.visit_id
+                           WHERE v.table_id=? AND v.closed IS NULL AND c.expires>? AND c.failures<8""",
+                        (table["id"], int(time()))) if g.get("demo") and not visit else None
+        # Release the pool slot or demo lock before rendering the response.
+        close_db(None)
+        can_order = bool((geo_required or g.get("demo")) and visit and not visit["split"])
         return render_template(
-            "guest.html", table=table, token=token, seating=seating, menu_sections=MENU_SECTIONS, dish_photos=DISH_PHOTOS,
-            geo_required=not g.get("demo") and dining_zone() is not None,
-            demo_code=one("""SELECT code FROM table_codes c JOIN visits v ON v.id=c.visit_id
-                             WHERE v.table_id=? AND v.closed IS NULL AND c.expires>? AND c.failures<8""",
-                          (table["id"], int(time()))) if g.get("demo") and not visit else None,
+            "guest.html", table=table, token=token, seating=seating, dish_photos=DISH_PHOTOS,
+            menu_cards=menu_cards(can_order) if tab == "menu" else None,
+            geo_required=geo_required, demo_code=demo_code,
             visit=visit, orders=orders, bill=bill,
             calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
