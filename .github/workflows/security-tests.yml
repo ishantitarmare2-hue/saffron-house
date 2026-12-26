@@ -1,0 +1,28 @@
+name: Security and ordering tests
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Install app dependencies
+        run: python3 -m pip install --only-binary=:all: -r requirements.txt
+      - name: Check browser scripts
+        run: |
+          node --check static/app.js
+          node --check static/location.js
+          node --check static/games.js
+      - name: Test access controls and ordering with temporary databases
+        run: python3 -m unittest -v test_security test_rewards

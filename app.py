@@ -400,7 +400,7 @@ def create_app(database=None, announce=False):
         DATABASE=str(database or os.environ.get("RESTAURANT_DB", ROOT / "restaurant.sqlite3")),
         MAX_CONTENT_LENGTH=32 * 1024, SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
         SESSION_COOKIE_SECURE=os.environ.get("RESTAURANT_HTTPS") == "1",
-        MAX_FORM_PARTS=50,
+        MAX_FORM_PARTS=50, MAX_FORM_MEMORY_SIZE=32 * 1024,
     )
     if app.config["SESSION_COOKIE_SECURE"]:
         hosts = [urlsplit(os.getenv(key, "")).hostname for key in ("RESTAURANT_PUBLIC_URL", "RENDER_EXTERNAL_URL")]
@@ -454,6 +454,13 @@ def create_app(database=None, announce=False):
         else:
             connection.execute("BEGIN IMMEDIATE")
         try:
+            # Recheck after acquiring the write lock. A password change or
+            # remote sign-out may have revoked a queued staff request.
+            if g.get("staff_key") and not g.get("demo"):
+                stamp = int(time())
+                if not one("SELECT 1 FROM staff_sessions WHERE digest=? AND expires>? AND last_seen>?",
+                           (g.staff_key, stamp, stamp - 1800)):
+                    abort(403, "Staff session ended. Sign in again.")
             yield connection
             connection.commit()
         except BaseException:
@@ -514,6 +521,15 @@ def create_app(database=None, announce=False):
     def protect():
         demo_id = (request.view_args or {}).pop("demo_id", None)
         if request.method == "POST":
+            # Check browser-provided provenance as well as the session token.
+            origin = request.headers.get("Origin")
+            if (request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")
+                    or (origin is not None and origin != request.host_url.rstrip("/"))):
+                abort(403, "Submit this form from Saffron House.")
+            if request.content_length and request.mimetype != "application/x-www-form-urlencoded":
+                abort(415)
+            if len(request.form) > 50 or any(len(values) != 1 for _, values in request.form.lists()):
+                abort(400, "Invalid form fields.")
             expected = session.get("csrf")
             if demo_id and expected:
                 expected = digest(expected + demo_id)
@@ -538,7 +554,10 @@ def create_app(database=None, announce=False):
             if not active:
                 end_staff_session()
                 return redirect(url_for("login"))
-            if now - active["last_seen"] >= 60:
+            g.staff_key = key
+            background = request.method == "GET" and (
+                request.headers.get("X-Saffron-Poll") == "1" or request.headers.get("Sec-Fetch-Dest") in ("empty", "image"))
+            if not background and now - active["last_seen"] >= 60:
                 db().execute("UPDATE staff_sessions SET last_seen=? WHERE digest=?", (now, key))
             if session.get("upgrade_password") and request.endpoint not in ("change_password", "logout"):
                 return redirect(url_for("change_password"))
@@ -667,14 +686,21 @@ def create_app(database=None, announce=False):
     def headers(response):
         if request.endpoint != "static":
             response.headers["Cache-Control"] = "no-store"
-        response.headers["Referrer-Policy"] = "no-referrer"
+        # Keep table and invitation paths private while allowing browsers to
+        # send a non-null Origin on same-origin form submissions.
+        response.headers["Referrer-Policy"] = "strict-origin"
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["X-Frame-Options"] = "DENY"
+        response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
+        response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
+        if request.path.startswith(("/demo/", "/ops/", "/t/")):
+            response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         geo = "(self)" if not g.get("demo") and request.endpoint in ("guest", "location_settings") else "()"
         response.headers["Permissions-Policy"] = f"camera=(), microphone=(), geolocation={geo}"
         if app.config["SESSION_COOKIE_SECURE"]:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
-        response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data:; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+        response.headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; "
+            "object-src 'none'; frame-src 'none'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
         return response
 
     @app.context_processor
@@ -929,8 +955,7 @@ def create_app(database=None, announce=False):
                     app.logger.error("Staff recovery email delivery failed.")
                     with write() as conn:
                         conn.execute("DELETE FROM staff_resets WHERE digest=?", (digest(token),))
-                    flash("Email delivery failed. Please try again later.")
-                    return redirect(url_for("forgot_password"))
+                    # Do not reveal whether the submitted address matched.
             return redirect(url_for("forgot_password", sent=1))
         return render_template("recovery.html", enabled=enabled, sent=request.args.get("sent") == "1")
 
@@ -981,7 +1006,25 @@ def create_app(database=None, announce=False):
                     start_staff_session(conn)
                 flash("Staff password changed. Other staff devices must sign in again.")
                 return redirect(url_for("floor"))
-        return render_template("ops.html", tab="password")
+        stamp = int(time())
+        others = one("""SELECT COUNT(*) AS n FROM staff_sessions
+                        WHERE digest<>? AND expires>? AND last_seen>?""",
+                     (g.staff_key, stamp, stamp - 1800))["n"]
+        return render_template("ops.html", tab="password", other_sessions=others)
+
+    @app.post("/ops/sign-out-others")
+    def sign_out_others():
+        record = check_staff_password()
+        if not record:
+            flash("The staff password did not match. Sessions unchanged.")
+            return redirect(url_for("change_password"))
+        with write() as conn:
+            if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
+                abort(403)
+            conn.execute("DELETE FROM staff_sessions WHERE digest<>?", (g.staff_key,))
+            conn.execute("DELETE FROM staff_resets")
+        flash("Other staff sessions ended and outstanding password reset links cancelled.")
+        return redirect(url_for("change_password"))
 
     @app.post("/ops/logout")
     def logout():
@@ -1032,12 +1075,13 @@ def create_app(database=None, announce=False):
     @app.route("/t/<token>/games/standings", methods=["GET", "POST"])
     def game_standings(token):
         table = table_by_token(token)
+        fields = request.args if request.method == "GET" else request.form
+        if fields.get("seating") != seating_key(table):
+            abort(409)
+        if not admitted_visit(table):
+            abort(403, "Verify your table before playing.")
         member = member_id()
         if request.method == "GET":
-            if request.args.get("seating") != seating_key(table):
-                abort(409)
-            if not admitted_visit(table):
-                abort(403, "Verify your table before playing.")
             return standings(table, member)
         game = request.form.get("game", "")
         if game not in GAME_NAMES or game == "quiz":
@@ -1149,7 +1193,8 @@ def create_app(database=None, announce=False):
                     size, spice, notes = line.get("size"), line.get("spice"), line.get("notes", "")
                     if not dish or size not in (("Half", "Full") if dish[8] else ("Regular",)) or spice not in ("Mild", "Medium", "Hot"):
                         abort(400, "Invalid dish options.")
-                    if not isinstance(notes, str) or len(notes) > 160 or "\x00" in notes:
+                    if (not isinstance(notes, str) or len(notes) > 160 or "\x00" in notes
+                            or any(0xD800 <= ord(char) <= 0xDFFF for char in notes)):
                         abort(400, "Keep each note under 160 characters.")
                     unit = dish[3] * 3 // 4 if size == "Half" else dish[3]
                     lines.append((dish[0], size, spice, notes.strip(), qty, unit, dish[6]))

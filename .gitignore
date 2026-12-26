@@ -9,4 +9,15 @@ signing-password.txt
 *.apk
 *.idsig
 .env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+*.db
+*.db-wal
+*.db-shm
+*.sql.gz
+*.dump
+*.log
 static/dishes/

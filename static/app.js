@@ -357,7 +357,12 @@ async function refresh() {
   if (busy()) return;
   refreshing = true;
   try {
-    const response = await fetch(location.href, {cache: "no-store"});
+    const response = await fetch(location.href, {cache: "no-store", headers: {"X-Saffron-Poll": "1"}});
+    if (response.redirected && new URL(response.url).pathname === "/ops/login" &&
+        document.body.classList.contains("ops-page")) {
+      location.replace("/ops/login");
+      return;
+    }
     if (!response.ok || response.redirected) return;
     const next = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("[data-live]");
     if (next && !busy()) {
