@@ -2,6 +2,15 @@
 {% from "ui.html" import csrf, alerts, ordered_item, icon, diet_mark with context %}
 {% block title %}Table {{ '%02d'|format(table.id) }} · Saffron House{% endblock %}
 {% block body_class %}guest-page{% endblock %}
+{% macro guest_details() %}
+  <div class="stack">
+    <div class="fields">
+      <label>Your name (optional)<input name="guest_name" autocomplete="name" maxlength="60" placeholder="Your name"></label>
+      <label>Mobile (optional)<input type="tel" name="mobile" autocomplete="tel" maxlength="24" pattern="[+]?[0-9]{7,15}" title="7–15 digits with an optional + prefix" placeholder="+91…"></label>
+    </div>
+    <small>{% if demo %}Use fictional details for this demo.{% else %}If you enter your details, Saffron House will save them with this visit and your food review for staff follow-up. Leave blank to skip or keep details you already shared.{% endif %}</small>
+  </div>
+{% endmacro %}
 {% block content %}
 {% set visit_key = visit.id if visit else seating %}
 {% set active_orders = orders|rejectattr('status', 'in', ['Served', 'Declined'])|list|length %}
@@ -209,6 +218,7 @@
             </div>
           </div>
         </template>
+        {% if visit %}{{ guest_details() }}{% endif %}
         <label class="guests-field">Number of guests at table<input name="guests" type="number" min="1" max="12" value="2" required></label>
         {% if geo_required %}<small>Your phone will check your location before sending this order.</small>{% endif %}
         <button class="button primary wide" id="place-order">Place order</button>
@@ -400,10 +410,11 @@
       {% else %}
       <form class="stack" method="post" action="{{ url_for('guest_action',token=token,action='review') }}">
         {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}">
-        <fieldset class="rating"><legend>Tap to rate your experience</legend>
+        <fieldset class="rating"><legend>Tap to rate the food</legend>
           {% for star in range(1,6) %}<label><input type="radio" name="stars" value="{{ star }}" required><span aria-hidden="true">★</span><span class="sr-only">{{ star }} of 5 stars</span></label>{% endfor %}
         </fieldset>
         <label>Comments<textarea name="note" maxlength="500" rows="3" placeholder="Tell us about your favourite dish or service (optional)"></textarea></label>
+        {{ guest_details() }}
         <button class="button outline">Send review</button>
       </form>
       {% endif %}

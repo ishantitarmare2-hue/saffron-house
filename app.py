@@ -11,7 +11,7 @@ from functools import lru_cache
 from ipaddress import IPv4Address
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from json import dumps, loads
 from time import monotonic, time
@@ -342,6 +342,12 @@ CREATE TABLE IF NOT EXISTS quiz_answers(visit_id INTEGER NOT NULL REFERENCES vis
     round INTEGER NOT NULL, nickname TEXT NOT NULL, correct INTEGER NOT NULL, PRIMARY KEY(visit_id,member_id,round));
 CREATE TABLE IF NOT EXISTS reviews(visit_id INTEGER PRIMARY KEY REFERENCES visits(id),
     stars INTEGER NOT NULL, note TEXT NOT NULL, created INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS guest_records(
+    visit_id INTEGER NOT NULL REFERENCES visits(id), member_id TEXT NOT NULL REFERENCES members(id),
+    guest_name TEXT NOT NULL DEFAULT '', mobile TEXT NOT NULL DEFAULT '', created BIGINT NOT NULL,
+    stars INTEGER CHECK(stars BETWEEN 1 AND 5), note TEXT NOT NULL DEFAULT '', reviewed BIGINT,
+    PRIMARY KEY(visit_id, member_id));
+CREATE INDEX IF NOT EXISTS recent_food_reviews ON guest_records(reviewed);
 CREATE INDEX IF NOT EXISTS orders_by_visit ON orders(visit_id, id);
 CREATE INDEX IF NOT EXISTS orders_by_time ON orders(created);
 CREATE INDEX IF NOT EXISTS items_by_order ON items(order_id, id);
@@ -476,7 +482,7 @@ def create_app(database=None, announce=False):
     demos = {}
     demo_lock = Lock()
     demo_views = {"customers", "guest", "guest_action", "game_standings", "floor",
-                  "staff_action", "payment_desk", "receipt", "reward_desk", "exit_demo",
+                  "staff_action", "payment_desk", "receipt", "reward_desk", "customer_desk", "exit_demo",
                   "pair_phone", "join_phone"}
 
     def db():
@@ -809,6 +815,21 @@ def create_app(database=None, announce=False):
 
     def ensure_member(conn, member):
         conn.execute("INSERT INTO members(id) VALUES(?) ON CONFLICT DO NOTHING", (member,))
+
+    def record_guest(conn, visit_id, member, stamp):
+        # Contact details are voluntary and never used as proof of identity.
+        name = " ".join(request.form.get("guest_name", "").split())
+        mobile = request.form.get("mobile", "").strip().translate(str.maketrans("", "", " -()"))
+        digits = mobile.removeprefix("+")
+        if len(name) > 60 or not all(c.isprintable() for c in name):
+            abort(400, "Use a name of up to 60 characters.")
+        if mobile and not (digits.isascii() and digits.isdigit() and 7 <= len(digits) <= 15):
+            abort(400, "Enter 7 to 15 mobile digits with an optional country code, or leave it blank.")
+        conn.execute("""INSERT INTO guest_records(visit_id,member_id,guest_name,mobile,created)
+                        VALUES(?,?,?,?,?) ON CONFLICT(visit_id,member_id) DO UPDATE SET
+                        guest_name=COALESCE(NULLIF(excluded.guest_name,''),guest_records.guest_name),
+                        mobile=COALESCE(NULLIF(excluded.mobile,''),guest_records.mobile)""",
+                     (visit_id, member, name, mobile, stamp))
 
     def table_by_token(token):
         table = one("SELECT * FROM tables WHERE token=?", (token,))
@@ -1355,7 +1376,9 @@ def create_app(database=None, announce=False):
                 for item in order["items"]] if tab == "bill" else []
         calls = all_rows("SELECT * FROM calls WHERE visit_id=? ORDER BY id DESC", (visit["id"],)) if visit else []
         payments = all_rows("SELECT * FROM payments WHERE visit_id=? ORDER BY part", (visit["id"],)) if tab == "bill" else []
-        review = one("SELECT * FROM reviews WHERE visit_id=?", (visit["id"],)) if tab == "bill" else None
+        review = one("""SELECT stars,note FROM guest_records
+                        WHERE visit_id=? AND member_id=? AND stars IS NOT NULL""",
+                     (visit["id"], member_id())) if tab == "bill" else None
         total = sum(item["unit"] * item["qty"] for item in bill)
         can_pay = bool(bill) and all(order["status"] in ("Served", "Declined") for order in orders)
         tip = one("SELECT percent FROM tips WHERE visit_id=?", (visit["id"],)) if tab == "bill" else None
@@ -1455,6 +1478,7 @@ def create_app(database=None, announce=False):
                 conn.executemany("INSERT INTO items(order_id,dish,size,spice,notes,qty,unit,station) VALUES(?,?,?,?,?,?,?,?)",
                                  [(order_id, *line) for line in lines])
                 conn.execute("INSERT INTO order_members(order_id,member_id) VALUES(?,?)", (order_id, member))
+                record_guest(conn, visit_id, member, stamp)
                 flash("Order placed. The team will confirm it shortly.")
             elif action == "call":
                 reason = request.form.get("reason")
@@ -1533,6 +1557,7 @@ def create_app(database=None, announce=False):
                              (order_id, dish[0] + " (reward)", "Regular", dish[5], "", dish[6]))
                 conn.execute("INSERT INTO order_members(order_id,member_id,redeemed) VALUES(?,?,?)",
                              (order_id, member, cost))
+                record_guest(conn, visit_id, member, stamp)
                 flash(f"{dish[0]} requested for {cost} points. Waiting for staff confirmation.")
                 tab = "orders"
             else:
@@ -1542,7 +1567,14 @@ def create_app(database=None, announce=False):
                     abort(400, "Keep reviews under 500 characters.")
                 if not one("SELECT 1 FROM orders WHERE visit_id=? AND status='Served'", (visit_id,)):
                     abort(409, "You can review your meal after it is served.")
-                conn.execute("INSERT INTO reviews VALUES(?,?,?,?) ON CONFLICT DO NOTHING", (visit_id, stars, note, stamp))
+                member = member_id()
+                ensure_member(conn, member)
+                if one("SELECT 1 FROM guest_records WHERE visit_id=? AND member_id=? AND stars IS NOT NULL",
+                       (visit_id, member)):
+                    return redirect(url_for("guest", token=token, view="bill"))
+                record_guest(conn, visit_id, member, stamp)
+                conn.execute("""UPDATE guest_records SET stars=?,note=?,reviewed=?
+                                WHERE visit_id=? AND member_id=?""", (stars, note, stamp, visit_id, member))
                 flash("Thank you for your feedback.")
         return redirect(url_for("guest", token=token, view=tab, submitted=request_id if action == "order" else None))
 
@@ -1676,6 +1708,28 @@ def create_app(database=None, announce=False):
             served=sum(item["status"]=="Served" for g in matches for item in g["redemptions"]),
             pending=sum(g["pending"]>0 for g in matches))
 
+    @app.route("/ops/customers", methods=["GET", "POST"])
+    def customer_desk():
+        # POST keeps name and mobile searches out of URLs and access logs.
+        term = request.form.get("search", "").strip()[:60]
+        page = max(1, min(request.form.get("page", 1, type=int), 1000000))
+        size = 25
+        query = term.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        phone = query.translate(str.maketrans("", "", " -()")) or query
+        records = all_rows("""SELECT r.*,v.table_id FROM (
+                SELECT visit_id,member_id,guest_name,mobile,stars,note,COALESCE(reviewed,created) AS stamp
+                FROM guest_records
+                UNION ALL SELECT visit_id,'','','',stars,note,created FROM reviews
+            ) r JOIN visits v ON v.id=r.visit_id
+            WHERE LOWER(r.guest_name) LIKE ? ESCAPE '!' OR r.mobile LIKE ? ESCAPE '!'
+            ORDER BY stamp DESC,r.visit_id DESC,r.member_id LIMIT ? OFFSET ?""",
+            ("%" + query + "%", "%" + phone + "%", size + 1, (page - 1) * size))
+        india = timezone(timedelta(hours=5, minutes=30))
+        rows = [dict(r, when=datetime.fromtimestamp(r["stamp"], india).strftime("%d %b %Y · %H:%M"))
+                for r in records[:size]]
+        return render_template("ops.html", tab="customers", records=rows, search=term,
+                               page=page, more=len(records) > size)
+
     @app.get("/ops/payments")
     def payment_desk():
         page = max(1, min(request.args.get("page", 1, type=int), 1000000))
@@ -1738,7 +1792,10 @@ def create_app(database=None, announce=False):
         dispatch = next((call for call in calls if call["assigned"] and not call["arrived"]), None)
         payments = all_rows("""SELECT p.*,v.table_id,v.split FROM payments p JOIN visits v ON v.id=p.visit_id
             WHERE v.closed IS NULL ORDER BY p.confirmed IS NOT NULL,p.id DESC""")
-        reviews = all_rows("""SELECT r.*,v.table_id FROM reviews r JOIN visits v ON v.id=r.visit_id
+        reviews = all_rows("""SELECT r.*,v.table_id FROM (
+            SELECT visit_id,stars,note,created FROM reviews UNION ALL
+            SELECT visit_id,stars,note,reviewed FROM guest_records WHERE reviewed IS NOT NULL
+            ) r JOIN visits v ON v.id=r.visit_id
             ORDER BY r.created DESC LIMIT 12""")
         sales = one("SELECT COALESCE(SUM(amount),0) AS amount FROM payments WHERE confirmed>=?", (start,))["amount"]
         count = one("SELECT COUNT(*) AS count FROM orders WHERE created>=? AND status!='Declined'", (start,))["count"]
