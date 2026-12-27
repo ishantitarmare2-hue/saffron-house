@@ -553,7 +553,7 @@ def create_app(database=None, announce=False):
                 if previous:
                     previous[1].close()
             db().execute("DELETE FROM staff_sessions WHERE digest=?", (digest(token),))
-        for field in ("staff", "staff_version", "upgrade_password", "email_verified"):
+        for field in ("staff", "staff_version", "upgrade_password", "email_verified", "browser_reference"):
             session.pop(field, None)
 
     def start_staff_session(conn, upgrade=False, deadline=None):
@@ -602,12 +602,19 @@ def create_app(database=None, announce=False):
             now = int(time())
             token = session.get("staff_token")
             key = digest(token) if token else None
-            active = key and one("SELECT last_seen FROM staff_sessions WHERE digest=? AND expires>? AND last_seen>?",
-                                 (key, now, now - 1800))
+            # The browser cookie is scoped to /ops. Demo dashboards can use its
+            # digest for display only, never to authorize a password-only login.
+            reference = session.get("browser_reference") if demo_id else browser_key()
+            active = key and one("""SELECT s.last_seen, b.expires AS verified_until
+                                    FROM staff_sessions s
+                                    LEFT JOIN staff_browsers b ON b.digest=? AND b.recipient_hash=?
+                                    WHERE s.digest=? AND s.expires>? AND s.last_seen>?""",
+                                 (reference, digest(recovery_email()), key, now, now - 1800))
             if not active or session.get("email_verified") != digest(recovery_email()):
                 end_staff_session()
                 return redirect(url_for("login"))
             g.staff_key = key
+            g.verified_until = active["verified_until"] or 0
             background = request.method == "GET" and (
                 request.headers.get("X-Saffron-Poll") == "1" or request.headers.get("Sec-Fetch-Dest") in ("empty", "image"))
             if not background and now - active["last_seen"] >= 60:
@@ -998,6 +1005,7 @@ def create_app(database=None, announce=False):
                                            (record["value"],)):
                             # A password-only login never extends the original email check.
                             start_staff_session(conn, deadline=trusted["expires"])
+                            session["browser_reference"] = browser_key()
                             return redirect(url_for("floor"))
                 return issue_login_code(record)
             flash("That password did not match.")
@@ -1084,6 +1092,7 @@ def create_app(database=None, announce=False):
                             conn.execute("INSERT INTO staff_browsers VALUES(?,?,?)",
                                          (digest(token), row["recipient_hash"], now + browser_lifetime))
                             response.set_cookie(browser_cookie, token, max_age=browser_lifetime, **cookie_options)
+                            session["browser_reference"] = digest(token)
                         else:
                             response.delete_cookie(browser_cookie, **cookie_options)
                         return response
