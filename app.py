@@ -18,7 +18,8 @@ from time import monotonic, time
 from threading import BoundedSemaphore, Lock
 
 from markupsafe import Markup
-from flask import Flask, Response, abort, flash, g, redirect, render_template, request, session, url_for
+from tempfile import TemporaryFile
+from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, session, url_for
 from table_codes import qr_svg, wifi_svg
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -482,7 +483,7 @@ def create_app(database=None, announce=False):
     demos = {}
     demo_lock = Lock()
     demo_views = {"customers", "guest", "guest_action", "game_standings", "floor",
-                  "staff_action", "payment_desk", "receipt", "reward_desk", "customer_desk", "exit_demo",
+                  "staff_action", "payment_desk", "receipt", "reward_desk", "customer_desk", "customer_export", "exit_demo",
                   "pair_phone", "join_phone"}
 
     def db():
@@ -1708,6 +1709,14 @@ def create_app(database=None, announce=False):
             served=sum(item["status"]=="Served" for g in matches for item in g["redemptions"]),
             pending=sum(g["pending"]>0 for g in matches))
 
+    customer_rows = """SELECT r.*,v.table_id FROM (
+                SELECT visit_id,member_id,guest_name,mobile,stars,note,COALESCE(reviewed,created) AS stamp
+                FROM guest_records
+                UNION ALL SELECT visit_id,'','','',stars,note,created FROM reviews
+            ) r JOIN visits v ON v.id=r.visit_id """
+    customer_sort = " ORDER BY stamp DESC,r.visit_id DESC,r.member_id"
+    india = timezone(timedelta(hours=5, minutes=30))
+
     @app.route("/ops/customers", methods=["GET", "POST"])
     def customer_desk():
         # POST keeps name and mobile searches out of URLs and access logs.
@@ -1716,19 +1725,80 @@ def create_app(database=None, announce=False):
         size = 25
         query = term.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
         phone = query.translate(str.maketrans("", "", " -()")) or query
-        records = all_rows("""SELECT r.*,v.table_id FROM (
-                SELECT visit_id,member_id,guest_name,mobile,stars,note,COALESCE(reviewed,created) AS stamp
-                FROM guest_records
-                UNION ALL SELECT visit_id,'','','',stars,note,created FROM reviews
-            ) r JOIN visits v ON v.id=r.visit_id
-            WHERE LOWER(r.guest_name) LIKE ? ESCAPE '!' OR r.mobile LIKE ? ESCAPE '!'
-            ORDER BY stamp DESC,r.visit_id DESC,r.member_id LIMIT ? OFFSET ?""",
+        records = all_rows(customer_rows +
+            "WHERE LOWER(r.guest_name) LIKE ? ESCAPE '!' OR r.mobile LIKE ? ESCAPE '!'" +
+            customer_sort + " LIMIT ? OFFSET ?",
             ("%" + query + "%", "%" + phone + "%", size + 1, (page - 1) * size))
-        india = timezone(timedelta(hours=5, minutes=30))
         rows = [dict(r, when=datetime.fromtimestamp(r["stamp"], india).strftime("%d %b %Y · %H:%M"))
                 for r in records[:size]]
         return render_template("ops.html", tab="customers", records=rows, search=term,
                                page=page, more=len(records) > size)
+
+    def export_rows():
+        sql = customer_rows + customer_sort
+        if postgres_url and not g.get("demo"):
+            connection = db().connection
+            with connection.transaction(), connection.cursor(name="customer_export") as cursor:
+                cursor.execute(sql)
+                yield from cursor
+        else:
+            yield from db().execute(sql)
+
+    @app.post("/ops/customers/export.xlsx")
+    def customer_export():
+        from xlsxwriter import Workbook
+
+        demo = bool(g.get("demo"))
+        label = "Demo-Customers" if demo else "Customers"
+        filename = f"Saffron-House-{label}-{datetime.now(india):%Y-%m-%d}.xlsx"
+        output = TemporaryFile()
+        try:
+            with Workbook(output, {"constant_memory": True, "strings_to_formulas": False,
+                                   "strings_to_urls": False}) as book:
+                header = book.add_format(dict(bg_color="#49232E", font_color="#FFE1A9",
+                                              bold=True, valign="vcenter"))
+                styles = []
+                for color in ("#FFFFFF", "#F8F3ED"):
+                    styles.append([book.add_format(dict(bg_color=color, valign="top",
+                        text_wrap=i in (0, 3), num_format=fmt, font_color="#263D32"))
+                        for i, fmt in enumerate(("@", "@", "0", "@", "0", "0", "dd mmm yyyy hh:mm"))])
+                columns = ["Customer name", "Mobile number", "Food rating / 5", "Food review",
+                           "Table", "Visit ID", "Recorded (IST)"]
+                sheet = None
+                for index, record in enumerate(export_rows(), 1):
+                    row = (index - 1) % 1048575 + 1
+                    if row == 1:
+                        if sheet is not None:
+                            sheet.autofilter(0, 0, 1048575, 6)
+                        sheet = book.add_worksheet(f"{label} {len(book.worksheets()) + 1}")
+                        sheet.freeze_panes(1, 0)
+                        sheet.set_row(0, 26)
+                        sheet.write_row(0, 0, columns, header)
+                        for col, width in enumerate((26, 23, 19, 58, 11, 12, 25)):
+                            sheet.set_column(col, col, width)
+                    style = styles[row % 2]
+                    sheet.set_row(row, min(400, 18 * max(2, len(record["note"]) // 48 + 1,
+                                                         record["note"].count("\n") + 1)))
+                    for col, field in enumerate(("guest_name", "mobile", "stars", "note", "table_id", "visit_id")):
+                        value = record[field]
+                        if isinstance(value, str):
+                            sheet.write_string(row, col, value, style[col])
+                        else:
+                            sheet.write(row, col, value, style[col])
+                    stamp = datetime.fromtimestamp(record["stamp"], india).replace(tzinfo=None)
+                    sheet.write_datetime(row, 6, stamp, style[6])
+                if sheet is None:
+                    sheet = book.add_worksheet(label)
+                    sheet.set_column(0, 6, 23)
+                    sheet.write_row(0, 0, columns, header)
+                else:
+                    sheet.autofilter(0, 0, row, 6)
+            output.seek(0)
+            return send_file(output, as_attachment=True, download_name=filename,
+                             mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+        except Exception:
+            output.close()
+            raise
 
     @app.get("/ops/payments")
     def payment_desk():
