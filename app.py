@@ -1716,33 +1716,64 @@ def create_app(database=None, announce=False):
             ) r JOIN visits v ON v.id=r.visit_id """
     customer_sort = " ORDER BY stamp DESC,r.visit_id DESC,r.member_id"
     india = timezone(timedelta(hours=5, minutes=30))
+    periods = {"all": "All dates", "today": "Today", "week": "This week",
+               "month": "This month", "custom": "Custom date range"}
+
+    def customer_dates():
+        period = request.form.get("period", "all")
+        today = datetime.fromtimestamp(time(), india).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = end = today
+        if period == "week":
+            start = today - timedelta(days=today.weekday())
+        elif period == "month":
+            start = today.replace(day=1)
+        elif period == "custom":
+            try:
+                start, end = (datetime.strptime(request.form.get(key, ""), "%Y-%m-%d").replace(tzinfo=india)
+                              for key in ("start", "end"))
+            except ValueError:
+                abort(400, "Choose both a start and end date.")
+            if start > end or start.year < 1970 or end.year > 9998:
+                abort(400, "Choose a valid date range with the end on or after the start.")
+        elif period not in periods:
+            abort(400, "Choose a date filter.")
+        # Compare the same recorded timestamp shown in the directory and workbook.
+        bounds = () if period == "all" else (int(start.timestamp()), int((end + timedelta(days=1)).timestamp()))
+        return period, start.date(), end.date(), bounds
+
+    def customer_query(bounds):
+        if bounds:
+            return customer_rows + "WHERE r.stamp >= ? AND r.stamp < ?"
+        return customer_rows + "WHERE 1=1"
 
     @app.route("/ops/customers", methods=["GET", "POST"])
     def customer_desk():
+        period, start, end, bounds = customer_dates()
         # POST keeps name and mobile searches out of URLs and access logs.
         term = request.form.get("search", "").strip()[:60]
         page = max(1, min(request.form.get("page", 1, type=int), 1000000))
         size = 25
         query = term.lower().replace("!", "!!").replace("%", "!%").replace("_", "!_")
         phone = query.translate(str.maketrans("", "", " -()")) or query
-        records = all_rows(customer_rows +
-            "WHERE LOWER(r.guest_name) LIKE ? ESCAPE '!' OR r.mobile LIKE ? ESCAPE '!'" +
+        records = all_rows(customer_query(bounds) +
+            " AND (LOWER(r.guest_name) LIKE ? ESCAPE '!' OR r.mobile LIKE ? ESCAPE '!')" +
             customer_sort + " LIMIT ? OFFSET ?",
-            ("%" + query + "%", "%" + phone + "%", size + 1, (page - 1) * size))
+            (*bounds, "%" + query + "%", "%" + phone + "%", size + 1, (page - 1) * size))
         rows = [dict(r, when=datetime.fromtimestamp(r["stamp"], india).strftime("%d %b %Y · %H:%M"))
                 for r in records[:size]]
         return render_template("ops.html", tab="customers", records=rows, search=term,
+                               periods=periods, period=period, start=start, end=end,
                                page=page, more=len(records) > size)
 
-    def export_rows():
-        sql = customer_rows + customer_sort
+    def export_rows(bounds):
+        sql = customer_query(bounds) + customer_sort
         if postgres_url and not g.get("demo"):
             connection = db().connection
             with connection.transaction(), connection.cursor(name="customer_export") as cursor:
-                cursor.execute(sql)
+                cursor.execute(sql.replace("?", "%s"), bounds)
                 yield from cursor
         else:
-            yield from db().execute(sql)
+            yield from db().execute(sql, bounds)
 
     @app.post("/ops/customers/export.xlsx")
     def customer_export():
@@ -1750,7 +1781,9 @@ def create_app(database=None, announce=False):
 
         demo = bool(g.get("demo"))
         label = "Demo-Customers" if demo else "Customers"
-        filename = f"Saffron-House-{label}-{datetime.now(india):%Y-%m-%d}.xlsx"
+        period, start, end, bounds = customer_dates()
+        suffix = f"All-{end}" if period == "all" else str(start) if start == end else f"{start}_to_{end}"
+        filename = f"Saffron-House-{label}-{suffix}.xlsx"
         output = TemporaryFile()
         try:
             with Workbook(output, {"constant_memory": True, "strings_to_formulas": False,
@@ -1765,7 +1798,7 @@ def create_app(database=None, announce=False):
                 columns = ["Customer name", "Mobile number", "Food rating / 5", "Food review",
                            "Table", "Visit ID", "Recorded (IST)"]
                 sheet = None
-                for index, record in enumerate(export_rows(), 1):
+                for index, record in enumerate(export_rows(bounds), 1):
                     row = (index - 1) % 1048575 + 1
                     if row == 1:
                         if sheet is not None:
