@@ -297,20 +297,30 @@
     {% elif tab == 'customers' %}
     <section class="panel stack">
       <h2>Guest details &amp; food reviews</h2>
-      <form method="post" action="{{ url_for('customer_export') }}" class="stack">
+      <p class="muted">Dates use the review time, or the original entry time if there’s no review. Weeks start Monday. All times are in IST.</p>
+      <form method="post" class="stack" autocomplete="off" id="customer-filters">
         {{ csrf() }}
-        <button class="button primary" type="submit">Export to Excel</button>
-        <small class="muted">Downloads all {{ 'demo ' if demo else '' }}visits, including full mobile numbers, ratings and reviews. Search filters do not apply. Keep this file private.</small>
-      </form>
-      <p class="muted">One entry per guest device per visit. Contact details are optional and unverified. Times shown in IST.</p>
-      <form method="post" class="stack" autocomplete="off">
-        {{ csrf() }}
-        <label>Search by name or mobile number<input type="search" name="search" maxlength="60" value="{{ search }}" placeholder="Name or mobile digits"></label>
-        <div class="row">
-          <button class="button primary compact">Search</button>
-          <a class="button outline compact" href="{{ url_for('customer_desk') }}">{{ 'Clear search' if search else 'Refresh' }}</a>
+        <label>Recorded date
+          <select name="period">
+            {% for key, label in periods.items() %}
+            <option value="{{ key }}" {% if period == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <div class="fields" id="custom-dates">
+          <label>From<input type="date" name="start" min="1970-01-01" max="9998-12-31" value="{{ start }}"></label>
+          <label>Through<input type="date" name="end" min="1970-01-01" max="9998-12-31" value="{{ end }}"></label>
         </div>
+        <label>Search by name or mobile number<input type="search" name="search" maxlength="60" value="{{ search }}" placeholder="Name or mobile digits"></label>
+        <div class="actions">
+          <button class="button outline" type="submit">Apply filters</button>
+          <button class="button primary" type="submit" formaction="{{ url_for('customer_export') }}">Export to Excel</button>
+          <a class="button outline" href="{{ url_for('customer_desk') }}">Reset</a>
+        </div>
+        <small class="muted">Excel includes all {{ 'demo ' if demo else '' }}records in the selected dates, regardless of name or mobile search. It includes full mobile numbers. Keep the file private.</small>
       </form>
+      <script defer src="{{ url_for('static', filename='customer-dates.js', v=1) }}"></script>
+      <strong>{{ periods[period] }}{% if period != 'all' %} · {{ start.strftime('%d %b %Y') }}{% if end != start %} – {{ end.strftime('%d %b %Y') }}{% endif %}{% endif %}</strong>
       {% if records %}
       <div class="payment-scroll">
         <table class="payment-records">
@@ -331,12 +341,15 @@
       {% if page > 1 or more %}
       <form method="post" class="row">
         {{ csrf() }}<input type="hidden" name="search" value="{{ search }}">
+        <input type="hidden" name="period" value="{{ period }}">
+        <input type="hidden" name="start" value="{{ start }}">
+        <input type="hidden" name="end" value="{{ end }}">
         {% if page > 1 %}<button class="button outline compact" name="page" value="{{ page-1 }}">Previous</button>{% endif %}
         <span>Page {{ page }}</span>
         {% if more %}<button class="button outline compact" name="page" value="{{ page+1 }}">Next</button>{% endif %}
       </form>
       {% endif %}
-      {% else %}<p class="empty-inline">{{ 'No matching customers.' if search else 'New orders and food reviews will appear here.' }}</p>{% endif %}
+      {% else %}<p class="empty-inline">{{ 'No matching customers.' if search or period != 'all' else 'New orders and food reviews will appear here.' }}</p>{% endif %}
     </section>
 
     {% elif tab == 'payments' %}

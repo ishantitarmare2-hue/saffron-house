@@ -234,6 +234,45 @@ class SecurityTests(unittest.TestCase):
         self.client.post("/ops/sign-out-others", data=dict(csrf=self.csrf(self.client), password=self.password))
         self.assertEqual(verify(other, self.inbox.code).location, "/ops/login")
 
+    def test_customer_date_filters_match_excel_in_india_time(self):
+        from datetime import datetime
+        from io import BytesIO
+        from zipfile import ZipFile
+
+        def stamp(value):
+            return int(datetime.fromisoformat(value + "+05:30").timestamp())
+
+        staff = self.client
+        path = "/ops/customers"
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("INSERT INTO visits(table_id,opened) VALUES(1,1)")
+            conn.execute("INSERT INTO reviews VALUES(1,5,'LegacyJune',?)", (stamp("2026-06-30T23:59:59"),))
+            for name, recorded in (("JulyStart", "2026-07-01T00:00:00"),
+                                   ("SundayEnd", "2026-07-05T23:59:59"),
+                                   ("MondayStart", "2026-07-06T00:00:00"),
+                                   ("YesterdayEnd", "2026-07-07T23:59:59"),
+                                   ("TodayStart", "2026-07-08T00:00:00"),
+                                   ("TomorrowStart", "2026-07-09T00:00:00")):
+                conn.execute("INSERT INTO members(id) VALUES(?)", (name,))
+                conn.execute("""INSERT INTO guest_records(visit_id,member_id,guest_name,created,reviewed)
+                                VALUES(1,?,?,1,?)""", (name, name, stamp(recorded)))
+        names = ["LegacyJune", "JulyStart", "SundayEnd", "MondayStart", "YesterdayEnd", "TodayStart", "TomorrowStart"]
+        with patch("app.time", return_value=stamp("2026-07-08T01:00:00")):
+            self.login(staff)
+            for period, expected in (("today", names[5:6]), ("week", names[3:6]), ("month", names[1:6]),
+                                     ("custom", names[:3]), ("all", names)):
+                data = dict(csrf=self.csrf(staff), period=period, start="2026-06-30", end="2026-07-05")
+                page = staff.post(path, data=data)
+                self.assertEqual([n for n in names if n in page.text], expected)
+                with staff.post(path + "/export.xlsx", data=data) as response:
+                    with ZipFile(BytesIO(response.data)) as workbook:
+                        sheet = workbook.read("xl/worksheets/sheet1.xml").decode()
+                    self.assertEqual([n for n in names if n in sheet], expected)
+            for invalid in (dict(period="unknown"), dict(period="custom"),
+                            dict(period="custom", start="2026-07-08", end="2026-07-07")):
+                result = staff.post(path + "/export.xlsx", data=dict(csrf=self.csrf(staff), **invalid))
+                self.assertEqual(result.status_code, 400)
+
     def test_customer_excel_download(self):
         from io import BytesIO
         from zipfile import ZipFile
