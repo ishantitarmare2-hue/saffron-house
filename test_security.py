@@ -234,6 +234,52 @@ class SecurityTests(unittest.TestCase):
         self.client.post("/ops/sign-out-others", data=dict(csrf=self.csrf(self.client), password=self.password))
         self.assertEqual(verify(other, self.inbox.code).location, "/ops/login")
 
+    def test_customer_excel_download(self):
+        from io import BytesIO
+        from zipfile import ZipFile
+        from xml.etree import ElementTree
+
+        staff = self.client
+        path = "/ops/customers/export.xlsx"
+        staff.get("/ops/login")
+        self.assertEqual(staff.post(path, data=dict(csrf=self.csrf(staff))).location, "/ops/login")
+        self.login(staff)
+        self.assertEqual(staff.post(path).status_code, 400)
+        self.assertIn("Export to Excel", staff.get("/ops/customers").text)
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("INSERT INTO visits(table_id,opened) VALUES(1,1)")
+            conn.execute("INSERT INTO reviews VALUES(1,4,'Earlier feedback',1)")
+            for n in range(30):
+                conn.execute("INSERT INTO members(id) VALUES(?)", (str(n),))
+                conn.execute("""INSERT INTO guest_records(visit_id,member_id,guest_name,mobile,created,stars,note)
+                                VALUES(1,?,?,?,?,5,?)""", (str(n), f"Guest {n}", "+910001234567" if n else
+                                "0012345678", n + 2, "=1+2" if n else "{=3+4}"))
+
+        def download(url):
+            with staff.post(url, data=dict(csrf=self.csrf(staff), search="unmatched")) as result:
+                self.assertEqual(result.status_code, 200)
+                self.assertTrue(result.cache_control.no_store)
+                self.assertIn(".xlsx", result.headers["Content-Disposition"])
+                with ZipFile(BytesIO(result.data)) as workbook:
+                    return ElementTree.fromstring(workbook.read("xl/worksheets/sheet1.xml"))
+
+        sheet = download(path)
+        self.assertEqual(len(sheet.findall(".//{*}row")), 32)
+        self.assertFalse(sheet.findall(".//{*}f"))
+        values = [v.text for v in sheet.findall(".//{*}t")]
+        for text in ("0012345678", "+910001234567", "=1+2", "{=3+4}", "Earlier feedback", "Guest 29"):
+            self.assertIn(text, values)
+        demo = staff.post("/ops/demo", data=dict(csrf=self.csrf(staff), mode="multi"), follow_redirects=True)
+        prefix = demo.request.path.split("/ops/")[0]
+        page = staff.get(prefix + "/ops/customers").text
+        self.assertIn(prefix + path, page)
+        csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
+        with staff.post(prefix + path, data=dict(csrf=csrf)) as result:
+            self.assertIn("Demo-Customers", result.headers["Content-Disposition"])
+            with ZipFile(BytesIO(result.data)) as workbook:
+                self.assertNotIn(b"Guest 29", workbook.read("xl/worksheets/sheet1.xml"))
+        staff.post("/ops/logout", data=dict(csrf=self.csrf(staff)))
+
     def test_private_guest_records_and_individual_reviews(self):
         staff, a, b = self.client, self.app.test_client(), self.app.test_client()
         self.login(staff)

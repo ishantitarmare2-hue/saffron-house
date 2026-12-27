@@ -297,6 +297,11 @@
     {% elif tab == 'customers' %}
     <section class="panel stack">
       <h2>Guest details &amp; food reviews</h2>
+      <form method="post" action="{{ url_for('customer_export') }}" class="stack">
+        {{ csrf() }}
+        <button class="button primary" type="submit">Export to Excel</button>
+        <small class="muted">Downloads all {{ 'demo ' if demo else '' }}visits, including full mobile numbers, ratings and reviews. Search filters do not apply. Keep this file private.</small>
+      </form>
       <p class="muted">One entry per guest device per visit. Contact details are optional and unverified. Times shown in IST.</p>
       <form method="post" class="stack" autocomplete="off">
         {{ csrf() }}
