@@ -234,6 +234,39 @@ class SecurityTests(unittest.TestCase):
         self.client.post("/ops/sign-out-others", data=dict(csrf=self.csrf(self.client), password=self.password))
         self.assertEqual(verify(other, self.inbox.code).location, "/ops/login")
 
+    def test_private_guest_records_and_individual_reviews(self):
+        staff, a, b = self.client, self.app.test_client(), self.app.test_client()
+        self.login(staff)
+        path = a.get("/m/1").location
+        check_in(staff, a, path)
+        check_in(staff, b, path)
+        def post(c, url, **data):
+            return c.post(url, data=dict(csrf=self.csrf(c), **data)).status_code
+        order = dict(visit="1", guests=2, request_id=secrets.token_urlsafe(), guest_name="Asha",
+                     cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Mild", notes="")]), **at_table())
+        self.assertEqual(post(a, path+"/order", mobile="invalid", **order), 400)
+        self.assertEqual(post(a, path+"/order", mobile="+91 90000 00001", **order), 302)
+        self.assertEqual(post(staff, "/ops/action/send/1"), 302)
+        for status in ("Queued", "Preparing"):
+            self.assertEqual(post(staff, "/ops/action/ticket/1", station=restaurant.MENU[1][6], current=status), 302)
+        self.assertEqual(post(staff, "/ops/action/serve/1"), 302)
+        self.assertEqual(post(a, path+"/review", visit="1", stars=5, note="Loved paneer"), 302)
+        self.assertEqual(post(a, path+"/review", visit="1", stars=1, note="Overwrite"), 302)
+        self.assertEqual(post(b, path+"/review", visit="1", stars=4, note="Nice <food>", guest_name="Ria"), 302)
+        bill = b.get(path+"?view=bill").text
+        self.assertNotIn("Loved paneer", bill)
+        self.assertNotIn("9000000001", bill)
+        self.assertEqual(b.get("/ops/customers").location, "/ops/login")
+        desk = staff.get("/ops/customers").text
+        for value in ("Asha", "+919000000001", "Loved paneer", "Nice &lt;food&gt;", "Ria"):
+            self.assertIn(value, desk)
+        self.assertNotIn("Overwrite", desk)
+        self.assertEqual(desk.count('class="payment-main-row"'), 2)
+        found = staff.post("/ops/customers", data=dict(csrf=self.csrf(staff), search="90000 00001")).text
+        self.assertIn("Asha", found)
+        self.assertNotIn("Nice &lt;food&gt;", found)
+        self.assertIn("Loved paneer", staff.get("/ops/floor").text)
+
     def test_card_offer_split_cap_and_receipt(self):
         self.assertEqual(restaurant.card_saving(640, 1, 1, []), 64)
         self.assertEqual(restaurant.card_saving(4800, 1, 1, []), 200)
@@ -302,7 +335,7 @@ class SecurityTests(unittest.TestCase):
         self.assertIn('id="open-basket"', post(path+"/check-in", code=code))
         post(path+"/order", visit="1", guests=2, request_id=secrets.token_urlsafe(),
              cart=json.dumps([dict(id=1, qty=2, size="Full", spice="Mild", notes="Demo test")]))
-        for page in ("floor", "orders", "kitchen", "payments", "rewards"):
+        for page in ("floor", "orders", "kitchen", "payments", "rewards", "customers"):
             html = c.get(prefix+"/ops/"+page).text
             self.assertIn('class="demo-strip"', html)
             self.assertNotIn('action="/ops/action/', html)
