@@ -43,7 +43,12 @@
     </div>
     <div class="line"><span>Food subtotal</span><strong>{{ subtotal|money }}</strong></div>
     {% if payment.tip_percent %}<div class="line"><span>Tip ({{ payment.tip_percent }}%)</span><strong>{{ tip|money }}</strong></div>{% endif %}
-    <div class="line total"><strong>Table total</strong><strong>{{ (subtotal + tip)|money }}</strong></div>
+    {% if payment.split > 1 %}
+    <div class="line"><span>Table total before offers</span><strong>{{ (subtotal + tip)|money }}</strong></div>
+    <div class="line"><span>Your share before offers</span><strong>{{ (payment.amount + payment.discount)|money }}</strong></div>
+    {% endif %}
+    {% if payment.discount %}<div class="line"><span>Card savings</span><strong>−{{ payment.discount|money }}</strong></div>{% endif %}
+    {% if payment.split == 1 %}<div class="line total"><strong>Table total</strong><strong>{{ payment.amount|money }}</strong></div>{% endif %}
     <div class="line receipt-paid">
       <div><strong>Amount paid</strong><small>{{ payment.method }}{% if payment.split > 1 %} · Share {{ payment.part }} of {{ payment.split }}{% endif %}</small></div>
       <strong>{{ payment.amount|money }}</strong>

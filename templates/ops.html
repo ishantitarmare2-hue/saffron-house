@@ -265,7 +265,7 @@
             <div class="queue-item">
               <div>
                 <strong>T{{ '%02d'|format(payment.table_id) }} · {{ payment.amount|money }}</strong>
-                <small>{{ payment.method }} · Share {{ payment.part }}/{{ payment.split }}{% if payment.payer %} · {{ payment.payer }}{% endif %}</small>
+                <small>{{ payment.method }} · Share {{ payment.part }}/{{ payment.split }}{% if payment.payer %} · {{ payment.payer }}{% endif %}{% if payment.discount %} · Saved {{ payment.discount|money }}{% endif %}</small>
               </div>
               {% if payment.confirmed %}<span class="status ready">Paid</span>{% else %}{{ staff_action('confirm',payment.id,'Confirm paid','button compact primary') }}{% endif %}
             </div>
@@ -313,7 +313,7 @@
               <td data-label="Customer"><strong>{{ payment.payer or 'Guest' }}</strong></td>
               <td data-label="Table / visit">T{{ '%02d'|format(payment.table_id) }} · #{{ payment.visit_id }}</td>
               <td data-label="Share">{{ payment.part }} of {{ payment.split }}</td>
-              <td data-label="Method">{{ payment.method }}</td>
+              <td data-label="Method">{{ payment.method }}{% if payment.discount %}<br><small>Saved {{ payment.discount|money }}</small>{% endif %}</td>
               <td data-label="Amount"><strong>{{ payment.amount|money }}</strong></td>
               <td data-label="Status"><span class="status {{ 'ready' if payment.confirmed else 'new' }}">{{ 'Paid' if payment.confirmed else 'Closed · unconfirmed' if payment.closed else 'Awaiting confirmation' }}</span></td>
             </tr>
