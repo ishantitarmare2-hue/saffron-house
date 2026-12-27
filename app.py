@@ -183,6 +183,23 @@ DEAL_PRICE = 99
 GAME_BONUS = 20
 WIN_SCORE = 60
 TIPS = (0, 5, 10, 15)
+CARD_CAP = 200
+
+
+def bill_share(amount, split, part):
+    return amount // split + int(part <= amount % split)
+
+
+def card_saving(food, split, part, payments):
+    # Round once on cumulative card-paid food. Pending shares reserve their
+    # savings too, so requests from different phones cannot exceed one cap.
+    prior = sum(bill_share(food, split, p["part"]) for p in payments
+                if p["method"] == "Card" and p["discount"] > 0)
+    used = sum(p["discount"] for p in payments)
+    eligible = prior + bill_share(food, split, part)
+    return max(0, min(CARD_CAP, (eligible + 5) // 10) - used)
+
+
 QUIZ = (
     ("Which spice gives many curries their golden color?", ("Cumin", "Turmeric", "Cardamom"), 1),
     ("Which spice is the dried stigma of a crocus?", ("Saffron", "Clove", "Nutmeg"), 0),
@@ -308,7 +325,7 @@ CREATE TABLE IF NOT EXISTS calls(id INTEGER PRIMARY KEY, visit_id INTEGER NOT NU
 CREATE UNIQUE INDEX IF NOT EXISTS active_call ON calls(visit_id,reason) WHERE arrived IS NULL;
 CREATE TABLE IF NOT EXISTS payments(id INTEGER PRIMARY KEY, visit_id INTEGER NOT NULL REFERENCES visits(id),
     part INTEGER NOT NULL, amount INTEGER NOT NULL, method TEXT NOT NULL, confirmed INTEGER,
-    payer TEXT NOT NULL DEFAULT '', UNIQUE(visit_id, part));
+    payer TEXT NOT NULL DEFAULT '', discount INTEGER NOT NULL DEFAULT 0, UNIQUE(visit_id, part));
 CREATE TABLE IF NOT EXISTS tips(visit_id INTEGER PRIMARY KEY REFERENCES visits(id), percent INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, balance INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS order_members(order_id INTEGER PRIMARY KEY REFERENCES orders(id),
@@ -524,6 +541,8 @@ def create_app(database=None, announce=False):
                 conn.initialize(SCHEMA)
             elif "payer" not in {column["name"] for column in conn.execute("PRAGMA table_info(payments)")}:
                 conn.execute("ALTER TABLE payments ADD COLUMN payer TEXT NOT NULL DEFAULT ''")
+            if not postgres_url and "discount" not in {col["name"] for col in conn.execute("PRAGMA table_info(payments)")}:
+                conn.execute("ALTER TABLE payments ADD COLUMN discount INTEGER NOT NULL DEFAULT 0")
             conn.execute("INSERT INTO settings VALUES('secret',?) ON CONFLICT DO NOTHING", (secrets.token_hex(32),))
             app.secret_key = one("SELECT value FROM settings WHERE key='secret'")["value"]
             if conn.execute("INSERT INTO settings VALUES('staff_otp_v1','enabled') ON CONFLICT DO NOTHING").rowcount:
@@ -1364,6 +1383,9 @@ def create_app(database=None, announce=False):
             calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
             tip_amount=(total * tip + 50) // 100, earned=earned,
+            card_quotes={str(n): [card_saving(total, n, i, payments) for i in range(1, n + 1)]
+                         for n in (1, 2, 3) if not visit["split"] or n == visit["split"]} if can_pay else {},
+            card_cap=CARD_CAP,
             rewards=REWARDS, reward_menu=MENU, game_bonus=GAME_BONUS, win_score=WIN_SCORE,
             balance=rankings["balance"] if rankings else 0,
             answers=answers, question=question, rounds=len(QUIZ), scores=scores, game_names=GAME_NAMES,
@@ -1457,13 +1479,20 @@ def create_app(database=None, announce=False):
                     abort(409, "The split or payment choice is no longer available.")
                 conn.execute("UPDATE visits SET split=? WHERE id=?", (split, visit_id))
                 conn.execute("INSERT INTO tips VALUES(?,?) ON CONFLICT DO NOTHING", (visit_id, tip))
-                total += (total * tip + 50) // 100
-                amount = total // split + (part <= total % split)
+                previous = all_rows("SELECT part,method,discount FROM payments WHERE visit_id=?", (visit_id,))
+                if any(p["part"] == part for p in previous):
+                    flash("This share has already been requested. Check your updated bill.")
+                    return redirect(url_for("guest", token=token, view="bill"))
+                discount = card_saving(total, split, part, previous) if method == "Card" else 0
+                amount = bill_share(total + (total * tip + 50) // 100, split, part) - discount
+                if "quoted_amount" in request.form and request.form["quoted_amount"] != str(amount):
+                    flash("The amount changed. Check your updated share before requesting payment.")
+                    return redirect(url_for("guest", token=token, view="bill"))
                 payer = request.form.get("payer", "").strip()
                 if len(payer) > 60:
                     abort(400, "Use a payer name of up to 60 characters.")
-                conn.execute("INSERT INTO payments(visit_id,part,amount,method,payer) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING",
-                             (visit_id, part, amount, method, payer))
+                conn.execute("INSERT INTO payments(visit_id,part,amount,method,payer,discount) VALUES(?,?,?,?,?,?)",
+                             (visit_id, part, amount, method, payer, discount))
                 flash("Payment request sent to staff.")
             elif action == "quiz":
                 member = member_id()

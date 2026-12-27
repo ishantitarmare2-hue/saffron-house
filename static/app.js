@@ -289,11 +289,30 @@ function initializePayment() {
     const chosen = JSON.parse(form.dataset.paid);
     const total = Number(form.dataset.total);
     const tip = form.elements.tip;
+    const method = form.elements.method;
+    const quotes = JSON.parse(form.dataset.cardQuotes);
+    const bill = form.closest("[data-live]");
+    const savingsRow = bill.querySelector("[data-saved]");
+    const tipAmount = () => Math.floor((total * Number(tip.value) + 50) / 100);
+    function saving(share) {
+      return method.value === "Card" ? quotes[split.value][share - 1] : 0;
+    }
     function amount(share) {
-      const withTip = total + Math.floor((total * Number(tip.value) + 50) / 100);
-      return Math.floor(withTip / Number(split.value)) + (share <= withTip % Number(split.value) ? 1 : 0);
+      const withTip = total + tipAmount();
+      return Math.floor(withTip / Number(split.value)) + (share <= withTip % Number(split.value) ? 1 : 0) - saving(share);
     }
     function showAmount() {
+      const discount = part.value ? saving(Number(part.value)) : 0;
+      const saved = Number(savingsRow.dataset.saved) + discount;
+      savingsRow.hidden = !saved;
+      bill.querySelector("[data-saved-value]").textContent = "−" + rupees.format(saved);
+      bill.querySelector("[data-tip-row]").hidden = !tipAmount();
+      bill.querySelector("[data-tip-percent]").textContent = tip.value;
+      bill.querySelector("[data-tip-value]").textContent = rupees.format(tipAmount());
+      bill.querySelector("[data-bill-total]").textContent = rupees.format(total + tipAmount() - saved);
+      form.querySelector("[data-card-summary]").hidden = !discount;
+      form.querySelector("[data-card-saving]").textContent = "−" + rupees.format(discount);
+      form.elements.quoted_amount.value = part.value ? amount(Number(part.value)) : "";
       form.querySelector("[data-pay-amount]").textContent = part.value ? rupees.format(amount(Number(part.value))) : "";
     }
     function renderParts() {
@@ -308,6 +327,7 @@ function initializePayment() {
     part.addEventListener("change", showAmount);
     split.addEventListener("change", renderParts);
     tip.addEventListener("change", renderParts);
+    method.addEventListener("change", renderParts);
     form.addEventListener("input", () => { form.dataset.editing = "true"; });
     renderParts();
   });

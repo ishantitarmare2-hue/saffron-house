@@ -343,8 +343,10 @@
       </div>
       <div class="bill-totals">
         <div class="line"><span>Food subtotal</span><strong>{{ total|money }}</strong></div>
-        {% if tip %}<div class="line"><span>Tip ({{ tip }}%)</span><strong>{{ tip_amount|money }}</strong></div>{% endif %}
-        <div class="line total"><strong>Total payable</strong><strong>{{ (total + tip_amount)|money }}</strong></div>
+        <div class="line" data-tip-row {% if not tip %}hidden{% endif %}><span>Tip (<span data-tip-percent>{{ tip }}</span>%)</span><strong data-tip-value>{{ tip_amount|money }}</strong></div>
+        {% set saved = payments|sum(attribute="discount") %}
+        <div class="line" data-saved="{{ saved }}" {% if not saved %}hidden{% endif %}><span>Card savings</span><strong data-saved-value>−{{ saved|money }}</strong></div>
+        <div class="line total"><strong>Total payable</strong><strong data-bill-total>{{ (total + tip_amount - saved)|money }}</strong></div>
       </div>
       {% endif %}
     </section>
@@ -358,14 +360,19 @@
       <div class="payment-shares-list">
         {% for payment in payments %}
         <div class="line">
-          <span>Share {{ payment.part }} · {{ payment.method }}</span>
+          <span>Share {{ payment.part }} · {{ payment.method }}{% if payment.discount %} · Saved {{ payment.discount|money }}{% endif %}</span>
           <span class="status {{ 'ready' if payment.confirmed else 'new' }}">{{ payment.amount|money }} · {{ 'Paid' if payment.confirmed else 'Awaiting staff' }}</span>
         </div>
         {% endfor %}
       </div>
       {% endif %}
       {% if not visit.split or payments|length < visit.split %}
-      <form class="stack payment-form" method="post" action="{{ url_for('guest_action',token=token,action='pay') }}" data-total="{{ total }}" data-paid="{{ payments|map(attribute='part')|list|tojson }}">
+      <form class="stack payment-form" method="post" action="{{ url_for('guest_action',token=token,action='pay') }}" data-total="{{ total }}" data-paid="{{ payments|map(attribute='part')|list|tojson }}" data-card-quotes='{{ card_quotes|tojson }}'>
+        <input type="hidden" name="quoted_amount">
+        {% if saved < card_cap %}
+        <div class="notice"><div><strong>10% off with any debit or credit card</strong><br>
+          <small>Choose Card to save up to {{ card_cap|money }} per bill, excluding tips. Shares use the offer in payment request order.{% if saved %} {{ (card_cap - saved)|money }} left.{% endif %}</small></div></div>
+        {% else %}<p class="notice">This bill has reached the {{ card_cap|money }} card savings limit.</p>{% endif %}
         {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}">
         <div class="fields">
         {% if visit.split %}<input type="hidden" name="split" value="{{ visit.split }}">{% else %}<label>Split bill<select name="split"><option value="1">Pay in full</option><option value="2">2 ways</option><option value="3">3 ways</option></select></label>{% endif %}
@@ -374,6 +381,7 @@
         {% if visit.split %}<input type="hidden" name="tip" value="{{ tip }}">{% else %}<label>Add a tip<select name="tip">{% for percent in tip_choices %}<option value="{{ percent }}">{{ (percent ~ '%') if percent else 'No tip' }}</option>{% endfor %}</select></label>{% endif %}
         <label>Name on receipt (optional)<input name="payer" maxlength="60" autocomplete="given-name" placeholder="Guest name"></label>
         <label>Payment method<select name="method">{% for method in methods %}<option>{{ method }}</option>{% endfor %}</select></label>
+        <div class="line" data-card-summary aria-live="polite" hidden><span>Card savings on this share</span><strong data-card-saving></strong></div>
         <button class="button primary wide">Request payment <span data-pay-amount></span></button>
       </form>
       {% endif %}

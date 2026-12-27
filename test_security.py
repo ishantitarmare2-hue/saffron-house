@@ -234,6 +234,43 @@ class SecurityTests(unittest.TestCase):
         self.client.post("/ops/sign-out-others", data=dict(csrf=self.csrf(self.client), password=self.password))
         self.assertEqual(verify(other, self.inbox.code).location, "/ops/login")
 
+    def test_card_offer_split_cap_and_receipt(self):
+        self.assertEqual(restaurant.card_saving(640, 1, 1, []), 64)
+        self.assertEqual(restaurant.card_saving(4800, 1, 1, []), 200)
+        self.assertEqual(restaurant.card_saving(640, 2, 2, [
+            dict(part=1, method="Cash", discount=0)]), 32)
+        staff, guest = self.client, self.app.test_client()
+        self.login(staff)
+        path = guest.get("/m/1").location
+        check_in(staff, guest, path)
+        def post(client, url, **fields):
+            result = client.post(url, data=dict(csrf=self.csrf(client), **fields))
+            self.assertEqual(result.status_code, 302)
+        post(guest, path+"/order", visit="1", guests=3, request_id=secrets.token_urlsafe(),
+             cart=json.dumps([dict(id=1, qty=10, size="Full", spice="Mild", notes="")]), **at_table())
+        post(staff, "/ops/action/send/1")
+        for status in ("Queued", "Preparing"):
+            post(staff, "/ops/action/ticket/1", station=restaurant.MENU[1][6], current=status)
+        post(staff, "/ops/action/serve/1")
+        self.assertIn("10% off", guest.get(path+"?view=bill").text)
+        def pay(part, method, amount):
+            post(guest, path+"/pay", visit="1", split=3, part=part, method=method,
+                 tip=10, quoted_amount=amount, discount=9999)
+        pay(1, "Card", 1067)
+        pay(2, "Card", 1066)
+        self.assertIn("The amount changed", guest.get(path+"?view=bill").text)
+        pay(2, "Card", 1080)
+        pay(3, "Cash", 1173)
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT amount,discount FROM payments ORDER BY part").fetchall(),
+                             [(1067,107),(1080,93),(1173,0)])
+        self.assertIn("₹3,320", guest.get(path+"?view=bill").text)
+        self.assertIn("Saved ₹107", staff.get("/ops/payments").text)
+        post(staff, "/ops/action/confirm/1", source="payments")
+        receipt = staff.get("/ops/payments/1/receipt").text
+        self.assertIn("−₹107", receipt)
+        self.assertIn("₹1,067", receipt)
+
     def test_demo_full_service_isolated_from_live(self):
         set_zone(self.db, None)
         c = self.client
