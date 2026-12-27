@@ -48,6 +48,16 @@
       <div>
         <p class="eyebrow">Saffron House / Operations</p>
         <h1>{{ section_title }}</h1>
+        {% set remaining = g.verified_until - now %}
+        <div class="live-label" id="staff-verification" title="Email verification for password-only sign-in on this browser">
+          {{ icon('lock') }}
+          {% if remaining > 0 %}
+          <span>Email verified · <strong id="verification-time" role="timer" data-seconds="{{ remaining }}">{{ '%02dh %02dm %02ds'|format(remaining // 3600, remaining // 60 % 60, remaining % 60) }}</strong> left</span>
+          <script defer src="{{ url_for('static', filename='verification-time.js', v=2) }}"></script>
+          {% else %}
+          <span>Email code at next sign-in</span>
+          {% endif %}
+        </div>
       </div>
       <div class="ops-heading-actions">
         <a class="button primary" href="{{ url_for('customers') }}">{{ icon('menu') }}<span>Customer ordering</span></a>

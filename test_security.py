@@ -158,6 +158,21 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(self.begin_login(c).location, "/ops/verify")
             self.assertEqual(self.send.call_count, 2)
 
+    def test_dashboard_email_timer_in_live_and_demo_views(self):
+        c = self.client
+        with patch("app.time", return_value=100000) as clock:
+            self.login(c)
+            clock.return_value += 125
+            for tab in ("floor", "orders", "kitchen", "payments", "rewards", "password", "tables", "location"):
+                page = c.get("/ops/" + tab)
+                self.assertEqual(page.status_code, 200)
+                self.assertIn("23h 57m 55s", page.text)
+            demo = c.post("/ops/demo", data=dict(csrf=self.csrf(c), mode="multi"), follow_redirects=True)
+            self.assertIn("23h 57m 55s", demo.text)
+            c.post("/ops/logout", data=dict(csrf=self.csrf(c)))
+            self.assertNotIn("staff-verification", self.app.test_client().get("/m/1", follow_redirects=True).text)
+            self.assertEqual(self.send.call_count, 1)
+
     def test_shared_and_forgotten_browsers(self):
         c = self.client
         self.login(c)
@@ -170,6 +185,7 @@ class SecurityTests(unittest.TestCase):
         result = c.post("/ops/verify", data=dict(csrf=self.csrf(c), code=self.inbox.code, shared="yes"))
         self.assertEqual(result.location, "/ops/floor")
         self.assertIsNone(c.get_cookie("staff_browser", path="/ops"))
+        self.assertIn("Email code at next sign-in", c.get("/ops/floor").text)
         self.assertEqual(self.begin_login(c).location, "/ops/verify")
 
     def test_trust_revoked_for_other_devices_and_changed_email(self):

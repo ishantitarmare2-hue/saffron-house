@@ -10,6 +10,11 @@
     clearTimeout(timeout);
     const ms = deadline - Date.now();
     if (ms <= 0) {
+      const badge = document.getElementById("staff-verification");
+      if (badge) {
+        badge.querySelector("span").textContent = "Email code at next sign-in";
+        return;
+      }
       document.getElementById("verification-window").hidden = true;
       document.getElementById("forget-browser").hidden = true;
       document.getElementById("verification-message").textContent =
