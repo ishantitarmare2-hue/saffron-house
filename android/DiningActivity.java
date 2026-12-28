@@ -25,13 +25,17 @@ public class DiningActivity extends Activity {
     private boolean showingError;
     private AppUpdates updates;
     private static final int LOCATION_REQUEST = 718;
-    private static final String RESTAURANT = "https://saffron-house-2kro.onrender.com";
+    private static final String RESTAURANT = "https://saffron-house-ishant.vercel.app";
     private GeolocationPermissions.Callback pendingLocation;
     private String locationOrigin;
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         origin = getPreferences(MODE_PRIVATE).getString("renderAddress", RESTAURANT);
+        if ("https://saffron-house-2kro.onrender.com".equalsIgnoreCase(origin)) {
+            origin = RESTAURANT;
+            getPreferences(MODE_PRIVATE).edit().putString("renderAddress", origin).apply();
+        }
         LinearLayout layout = new LinearLayout(this);
         layout.setOrientation(LinearLayout.VERTICAL);
         layout.setBackgroundColor(Color.rgb(73, 35, 46));
@@ -103,7 +107,7 @@ public class DiningActivity extends Activity {
             }
         });
         browser.getSettings().setUserAgentString(browser.getSettings().getUserAgentString() + " SaffronHouse/1");
-        if (state == null || browser.restoreState(state) == null) browser.loadUrl(origin + "/");
+        if (state == null || !origin.equals(state.getString("savedOrigin")) || browser.restoreState(state) == null) browser.loadUrl(origin + "/");
     }
 
     private boolean trustedLocationOrigin(String site) {
@@ -180,6 +184,7 @@ public class DiningActivity extends Activity {
 
     @Override protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
+        state.putString("savedOrigin", origin);
         browser.saveState(state);
     }
 

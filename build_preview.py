@@ -1,12 +1,16 @@
 """Assemble an allowlisted Vercel upload. Run from the checkout root."""
+import argparse
 from pathlib import Path
 from zipfile import ZipFile
 from shutil import copyfile
 
-out = Path(".preview-build")
+parser = argparse.ArgumentParser()
+parser.add_argument("--production", action="store_true")
+production = parser.parse_args().production
+out = Path(".production-build" if production else ".preview-build")
 out.mkdir(exist_ok=True)
 copyfile("app.py", out / "restaurant.py")
-copyfile("preview_entry.py", out / "app.py")
+copyfile("production_entry.py" if production else "preview_entry.py", out / "app.py")
 for name in ("postgres_store.py", "table_codes.py", "vercel_settings.py", "requirements.txt"):
     copyfile(name, out / name)
 (out / ".python-version").write_text("3.13\n")

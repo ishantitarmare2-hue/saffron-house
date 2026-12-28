@@ -110,7 +110,7 @@ jobs:
           PY
           digest=$(sha256sum "$apk" | cut -d' ' -f1)
           cat > notes.md <<EOF
-          [**Download Saffron House ${TAG#v} for Android**](https://github.com/$GH_REPO/releases/download/$TAG/$apk) · [Open web app](https://saffron-house-2kro.onrender.com/) · [Features and screenshots](https://github.com/$GH_REPO#readme)
+          [**Download Saffron House ${TAG#v} for Android**](https://github.com/$GH_REPO/releases/download/$TAG/$apk) · [Open web app](https://saffron-house-ishant.vercel.app/) · [Features and screenshots](https://github.com/$GH_REPO#readme)
 
           Install **$apk** on Android 6.0 or later. This signed update opens the hosted restaurant and requires internet access.
 

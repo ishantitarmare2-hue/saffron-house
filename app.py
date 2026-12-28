@@ -481,6 +481,7 @@ def create_app(database=None, announce=False):
     # The Render service runs a single threaded-pool Waitress process. Each demo
     # has a private in-memory database. Never fall back to live data on expiry.
     shared = bool(postgres_url and os.getenv("VERCEL") == "1")
+    test_mail = shared and os.getenv("VERCEL_ENV") == "preview"
     demos = {}
     demo_lock = Lock()
     demo_views = {"customers", "guest", "guest_action", "game_standings", "floor",
@@ -611,6 +612,11 @@ def create_app(database=None, announce=False):
 
     @app.before_request
     def protect():
+        if shared and not test_mail and request.endpoint != "static":
+            # The DB role also enforces this during cutover and rollback.
+            if not one("SELECT has_table_privilege(current_user,'public.orders','INSERT') AS enabled")["enabled"]:
+                return Response("Ordering is paused during maintenance.", status=503,
+                                headers={"Retry-After": "60"}, mimetype="text/plain")
         demo_id = (request.view_args or {}).pop("demo_id", None)
         if request.method == "POST":
             # Check browser-provided provenance as well as the session token.
@@ -1143,7 +1149,7 @@ def create_app(database=None, announce=False):
 
     def issue_login_code(record=None):
         address = recovery_email()
-        if not address or (not shared and not os.getenv("RESEND_API_KEY")):
+        if not address or (not test_mail and not os.getenv("RESEND_API_KEY")):
             return render_template("login.html", error="Staff email is not configured. Contact the owner."), 503
         challenge = secrets.token_urlsafe(32)
         with write() as conn:
@@ -1174,7 +1180,7 @@ def create_app(database=None, announce=False):
         close_db(None)
         session.pop("pending_login", None)
         try:
-            if shared:
+            if test_mail:
                 # Private test inbox accessible only to the Neon owner.
                 db().execute("INSERT INTO preview_inbox.messages(code) VALUES (?)", (code,))
             else:
