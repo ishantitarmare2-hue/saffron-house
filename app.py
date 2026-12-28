@@ -480,6 +480,7 @@ def create_app(database=None, announce=False):
         raise error
     # The Render service runs a single threaded-pool Waitress process. Each demo
     # has a private in-memory database. Never fall back to live data on expiry.
+    shared = bool(postgres_url and os.getenv("VERCEL") == "1")
     demos = {}
     demo_lock = Lock()
     demo_views = {"customers", "guest", "guest_action", "game_standings", "floor",
@@ -501,6 +502,10 @@ def create_app(database=None, announce=False):
 
     @app.teardown_appcontext
     def close_db(_error):
+        if g.pop("practice_tx", None):
+            g.db.rollback()
+        if shared and g.get("practice_db") is not None:
+            g.pop("practice_db").close()
         if g.pop("demo_locked", False):
             demo_lock.release()
         connection = g.pop("db", None)
@@ -538,31 +543,37 @@ def create_app(database=None, announce=False):
             connection.rollback()
             raise
 
-    with app.app_context():
-        g.starting = True
-        if not postgres_url:
-            db().execute("PRAGMA journal_mode=WAL")
-            db().executescript(SCHEMA)
-        with write() as conn:
-            if postgres_url:
-                conn.initialize(SCHEMA)
-            elif "payer" not in {column["name"] for column in conn.execute("PRAGMA table_info(payments)")}:
-                conn.execute("ALTER TABLE payments ADD COLUMN payer TEXT NOT NULL DEFAULT ''")
-            if not postgres_url and "discount" not in {col["name"] for col in conn.execute("PRAGMA table_info(payments)")}:
-                conn.execute("ALTER TABLE payments ADD COLUMN discount INTEGER NOT NULL DEFAULT 0")
-            conn.execute("INSERT INTO settings VALUES('secret',?) ON CONFLICT DO NOTHING", (secrets.token_hex(32),))
-            app.secret_key = one("SELECT value FROM settings WHERE key='secret'")["value"]
-            if conn.execute("INSERT INTO settings VALUES('staff_otp_v1','enabled') ON CONFLICT DO NOTHING").rowcount:
-                conn.execute("DELETE FROM staff_sessions")
-            if not one("SELECT 1 FROM settings WHERE key='password'"):
-                supplied = os.environ.get("RESTAURANT_PASSWORD")
-                if announce or supplied:
-                    password = supplied or secrets.token_urlsafe(12)
-                    conn.execute("INSERT INTO settings VALUES('password',?)", (generate_password_hash(password),))
-                    if not supplied:
-                        print(f"First-run staff password: {password}", flush=True)
-            if not one("SELECT 1 FROM tables"):
-                conn.executemany("INSERT INTO tables VALUES(?,?)", [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
+    if postgres_url and os.getenv("VERCEL") == "1":
+        # A release task initializes the schema before the first invocation.
+        app.secret_key = os.environ["SAFFRON_SESSION_SECRET"]
+        if len(app.secret_key) < 32:
+            raise RuntimeError("Missing session signing key")
+    else:
+        with app.app_context():
+            g.starting = True
+            if not postgres_url:
+                db().execute("PRAGMA journal_mode=WAL")
+                db().executescript(SCHEMA)
+            with write() as conn:
+                if postgres_url:
+                    conn.initialize(SCHEMA)
+                elif "payer" not in {column["name"] for column in conn.execute("PRAGMA table_info(payments)")}:
+                    conn.execute("ALTER TABLE payments ADD COLUMN payer TEXT NOT NULL DEFAULT ''")
+                if not postgres_url and "discount" not in {col["name"] for col in conn.execute("PRAGMA table_info(payments)")}:
+                    conn.execute("ALTER TABLE payments ADD COLUMN discount INTEGER NOT NULL DEFAULT 0")
+                conn.execute("INSERT INTO settings VALUES('secret',?) ON CONFLICT DO NOTHING", (secrets.token_hex(32),))
+                app.secret_key = one("SELECT value FROM settings WHERE key='secret'")["value"]
+                if conn.execute("INSERT INTO settings VALUES('staff_otp_v1','enabled') ON CONFLICT DO NOTHING").rowcount:
+                    conn.execute("DELETE FROM staff_sessions")
+                if not one("SELECT 1 FROM settings WHERE key='password'"):
+                    supplied = os.environ.get("RESTAURANT_PASSWORD")
+                    if announce or supplied:
+                        password = supplied or secrets.token_urlsafe(12)
+                        conn.execute("INSERT INTO settings VALUES('password',?)", (generate_password_hash(password),))
+                        if not supplied:
+                            print(f"First-run staff password: {password}", flush=True)
+                if not one("SELECT 1 FROM tables"):
+                    conn.executemany("INSERT INTO tables VALUES(?,?)", [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
 
     def csrf_token():
         if "csrf" not in session:
@@ -574,6 +585,8 @@ def create_app(database=None, announce=False):
     def end_staff_session():
         token = session.pop("staff_token", None)
         if token:
+            if shared:
+                db().execute("DELETE FROM practice_sessions WHERE owner_key=?", (digest(token),))
             with demo_lock:
                 previous = demos.pop(digest(token), None)
                 if previous:
@@ -648,6 +661,8 @@ def create_app(database=None, announce=False):
             if session.get("upgrade_password") and request.endpoint not in ("change_password", "logout"):
                 return redirect(url_for("change_password"))
             if demo_id or request.endpoint == "start_demo":
+                if shared:
+                    return load_practice(key, demo_id, now)
                 close_db(None)
                 demo_lock.acquire()
                 g.demo_locked = True
@@ -659,16 +674,7 @@ def create_app(database=None, announce=False):
                     if len(demos) >= 8:
                         abort(503, "All demo spaces are busy. Try again later.")
                     demo_id = secrets.token_urlsafe(16)
-                    connection = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
-                    connection.row_factory = sqlite3.Row
-                    connection.execute("PRAGMA foreign_keys=ON")
-                    connection.executescript(SCHEMA)
-                    connection.execute("""CREATE TABLE phone_invite(
-                        table_id INTEGER PRIMARY KEY REFERENCES tables(id), token TEXT NOT NULL UNIQUE,
-                        expires INTEGER NOT NULL, link TEXT NOT NULL, svg TEXT NOT NULL,
-                        claimed INTEGER NOT NULL DEFAULT 0)""")
-                    connection.executemany("INSERT INTO tables VALUES(?,?)",
-                                           [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
+                    connection = new_practice()
                 elif key not in demos or demos[key][0] != demo_id:
                     flash("Demo expired. Start a new demo from Floor overview.")
                     return redirect(url_for("floor"))
@@ -677,6 +683,71 @@ def create_app(database=None, announce=False):
                 demos[key] = (demo_id, connection, now + 1800)
                 g.demo = demo_id
                 g.practice_db = connection
+
+    def new_practice():
+        connection = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
+        connection.row_factory = sqlite3.Row
+        connection.execute("PRAGMA foreign_keys=ON")
+        connection.executescript(SCHEMA)
+        connection.execute("""CREATE TABLE phone_invite(
+            table_id INTEGER PRIMARY KEY REFERENCES tables(id), token TEXT NOT NULL UNIQUE,
+            expires INTEGER NOT NULL, link TEXT NOT NULL, svg TEXT NOT NULL,
+            claimed INTEGER NOT NULL DEFAULT 0)""")
+        connection.executemany("INSERT INTO tables VALUES(?,?)",
+                               [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
+        return connection
+
+    def load_practice(owner, demo_id, now):
+        # Lock only the selected demo until its request commits. Each worker
+        # restores an isolated SQLite image, never a live restaurant connection.
+        conn = db()
+        conn.execute("BEGIN")
+        g.practice_tx = conn
+        conn.execute("SET LOCAL lock_timeout = '5s'")
+        if not demo_id:
+            conn.execute("SELECT pg_advisory_xact_lock(713593)")
+            conn.execute("DELETE FROM practice_sessions WHERE expires<=? OR owner_key=?", (now, owner))
+            if one("SELECT count(*) AS n FROM practice_sessions")["n"] >= 8:
+                abort(503, "All demo spaces are busy. Try again later.")
+            demo_id = secrets.token_urlsafe(16)
+            g.practice_db = new_practice()
+            conn.execute("INSERT INTO practice_sessions VALUES(?,?,?,?)",
+                         (owner, demo_id, now + 1800, g.practice_db.serialize()))
+        else:
+            row = one("""SELECT p.* FROM practice_sessions p JOIN staff_sessions s
+                         ON p.owner_key=s.digest WHERE p.demo_id=? AND p.expires>?
+                         AND s.expires>? AND s.last_seen>? FOR UPDATE OF p""",
+                      (demo_id, now, now, now - 1800))
+            if not row or (owner and owner != row["owner_key"]):
+                if not owner:
+                    abort(410, "This demo ended. Ask staff for a new QR code.")
+                flash("Demo expired. Start a new demo from Floor overview.")
+                return redirect(url_for("floor"))
+            g.practice_db = sqlite3.connect(":memory:", isolation_level=None)
+            g.practice_db.deserialize(bytes(row["payload"]))
+            g.practice_db.row_factory = sqlite3.Row
+            g.practice_db.execute("PRAGMA foreign_keys=ON")
+            if owner:
+                conn.execute("UPDATE practice_sessions SET expires=? WHERE demo_id=?", (now + 1800, demo_id))
+            else:
+                owner = row["owner_key"]
+                g.phone = True
+        g.practice_owner = owner
+        g.demo = demo_id
+
+    @app.after_request
+    def finish_practice(response):
+        conn = g.get("practice_tx")
+        if conn:
+            if response.status_code >= 500:
+                conn.rollback()
+            else:
+                if g.get("demo") and g.practice_db.total_changes:
+                    conn.execute("UPDATE practice_sessions SET payload=? WHERE demo_id=?",
+                                 (g.practice_db.serialize(), g.demo))
+                conn.commit()
+            g.pop("practice_tx")
+        return response
 
     @app.url_defaults
     def demo_urls(endpoint, values):
@@ -696,6 +767,9 @@ def create_app(database=None, announce=False):
 
     def open_phone_demo(demo_id):
         # Never give the phone the owner's session or extend the owner's timeout.
+        if shared:
+            load_practice(None, demo_id, int(time()))
+            return validate_phone()
         with demo_lock:
             owner = next((key for key, entry in demos.items() if entry[0] == demo_id), None)
         now = int(time())
@@ -709,6 +783,10 @@ def create_app(database=None, announce=False):
         if not entry or entry[0] != demo_id or entry[2] <= time():
             abort(410, "This demo ended. Ask staff for a new QR code.")
         g.demo, g.practice_db, g.phone = demo_id, entry[1], True
+        g.practice_owner = owner
+        return validate_phone()
+
+    def validate_phone():
         if request.endpoint != "join_phone":
             table = table_by_token(request.view_args["token"])
             if not admitted_visit(table):
@@ -722,7 +800,7 @@ def create_app(database=None, announce=False):
         link = origin + url_for("join_phone", invitation=token)
         # Keep QR images in the private demo so floor refreshes don't make six
         # extra authenticated requests. Only the QR encoder supplies SVG markup.
-        svg = qr_svg(link) if len(link.encode()) <= 106 else ""
+        svg = qr_svg(link)
         conn.execute("""INSERT INTO phone_invite(table_id,token,expires,link,svg) VALUES(?,?,?,?,?)
                         ON CONFLICT(table_id) DO UPDATE SET token=excluded.token,claimed=0,
                         expires=excluded.expires,link=excluded.link,svg=excluded.svg""",
@@ -744,8 +822,7 @@ def create_app(database=None, announce=False):
             abort(410, "This link has expired or was already used. Ask staff for a new demo QR code.")
         if request.method == "GET":
             return render_template("join_phone.html", table=invite["id"])
-        if session.get("staff_token") and digest(session["staff_token"]) in demos and (
-                demos[digest(session["staff_token"])][0] == g.demo):
+        if session.get("staff_token") and digest(session["staff_token"]) == g.practice_owner:
             abort(400, "Open this link on a separate phone or browser.")
         with write() as conn:
             # Keep the rotation deadline, but retire the secret and QR immediately.
@@ -761,7 +838,10 @@ def create_app(database=None, announce=False):
         return redirect(url_for("guest", token=invite["token"]))
 
     def exit_demo():
-        demos.pop(digest(session["staff_token"]))[1].close()
+        if shared:
+            g.practice_tx.execute("DELETE FROM practice_sessions WHERE demo_id=?", (g.demo,))
+        else:
+            demos.pop(digest(session["staff_token"]))[1].close()
         g.pop("demo")
         flash("Demo ended. Test data cleared.")
         return redirect(url_for("floor"))
@@ -1063,7 +1143,7 @@ def create_app(database=None, announce=False):
 
     def issue_login_code(record=None):
         address = recovery_email()
-        if not address or not os.getenv("RESEND_API_KEY"):
+        if not address or (not shared and not os.getenv("RESEND_API_KEY")):
             return render_template("login.html", error="Staff email is not configured. Contact the owner."), 503
         challenge = secrets.token_urlsafe(32)
         with write() as conn:
@@ -1094,7 +1174,11 @@ def create_app(database=None, announce=False):
         close_db(None)
         session.pop("pending_login", None)
         try:
-            send_staff_code(address, code)
+            if shared:
+                # Private test inbox accessible only to the Neon owner.
+                db().execute("INSERT INTO preview_inbox.messages(code) VALUES (?)", (code,))
+            else:
+                send_staff_code(address, code)
         except (OSError, ValueError, AttributeError):
             app.logger.error("Staff sign-in email delivery failed.")
             db().execute("UPDATE staff_login_codes SET verifier='' WHERE challenge=?", (digest(challenge),))
@@ -1397,7 +1481,8 @@ def create_app(database=None, announce=False):
                            WHERE v.table_id=? AND v.closed IS NULL AND c.expires>? AND c.failures<8""",
                         (table["id"], int(time()))) if g.get("demo") and not visit else None
         # Release the pool slot or demo lock before rendering the response.
-        close_db(None)
+        if not g.get("practice_tx"):
+            close_db(None)
         can_order = bool((geo_required or g.get("demo")) and visit and not visit["split"])
         return render_template(
             "guest.html", table=table, token=token, seating=seating, dish_photos=DISH_PHOTOS,
@@ -2047,6 +2132,12 @@ def create_app(database=None, announce=False):
         print("Password updated. Restart the server to invalidate existing sessions.")
 
     return app
+
+
+if os.getenv("VERCEL") == "1":
+    from vercel_settings import configure_preview
+    configure_preview()
+    app = create_app()
 
 
 if __name__ == "__main__":

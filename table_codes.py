@@ -73,7 +73,11 @@ def matrix(payload):
 def qr_svg(text):
     payload = text.encode("utf-8")
     if len(payload) > 106:
-        raise ValueError("Table URL exceeds QR capacity")
+        from qrcode import QRCode
+        from qrcode.image.svg import SvgPathFillImage
+        code = QRCode(border=4)
+        code.add_data(payload)
+        return code.make_image(image_factory=SvgPathFillImage).to_string().decode("utf-8")
     path = "".join(f"M{x + 4} {y + 4}h1v1h-1z"
                    for y, row in enumerate(matrix(payload)) for x, module in enumerate(row) if module)
     return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 45 45" shape-rendering="crispEdges">'

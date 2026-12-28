@@ -1,5 +1,6 @@
 """PostgreSQL implementation of the restaurant's small SQLite query interface."""
 import atexit
+import os
 
 from psycopg import OperationalError
 from psycopg.rows import dict_row
@@ -8,7 +9,7 @@ from psycopg_pool import ConnectionPool, PoolTimeout, TooManyRequests
 
 def make_pool(url):
     # One pool per process. Idle connections may disappear on a sleeping host.
-    pool = ConnectionPool(url, min_size=0, max_size=8, timeout=8, max_waiting=16,
+    pool = ConnectionPool(url, min_size=0, max_size=3 if os.getenv("VERCEL") == "1" else 8, timeout=8, max_waiting=16,
                           max_idle=90, check=ConnectionPool.check_connection, open=True,
                           kwargs=dict(autocommit=True, row_factory=dict_row,
                                       connect_timeout=10, prepare_threshold=None))

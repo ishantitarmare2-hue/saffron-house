@@ -21,3 +21,6 @@ signing-password.txt
 *.dump
 *.log
 static/dishes/
+
+.vercel/
+.preview-build/
