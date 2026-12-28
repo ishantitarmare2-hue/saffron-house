@@ -1,6 +1,7 @@
 """Fail closed if a preview is pointed at the live restaurant."""
 import os
 import re
+import time
 from urllib.parse import urlsplit
 
 
@@ -21,6 +22,10 @@ def configure_preview():
         raise RuntimeError("Invalid preview hostname")
     if env.get("RESEND_API_KEY") or env.get("RENDER_EXTERNAL_URL"):
         raise RuntimeError("Production integrations are not allowed in preview")
+    # The serverless runtime reserves TZ in project settings.
+    if hasattr(time, "tzset"):
+        env["TZ"] = "Asia/Kolkata"
+        time.tzset()
     env["RESTAURANT_PUBLIC_URL"] = "https://" + host
     env["RESTAURANT_HTTPS"] = "1"
     env["STAFF_RECOVERY_EMAIL"] = "staff@example.invalid"
