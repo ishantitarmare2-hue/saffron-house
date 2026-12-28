@@ -2134,12 +2134,6 @@ def create_app(database=None, announce=False):
     return app
 
 
-if os.getenv("VERCEL") == "1":
-    from vercel_settings import configure_preview
-    configure_preview()
-    app = create_app()
-
-
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser(description="Run the Saffron House restaurant app.")

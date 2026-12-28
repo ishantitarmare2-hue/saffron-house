@@ -5,7 +5,9 @@ from shutil import copyfile
 
 out = Path(".preview-build")
 out.mkdir(exist_ok=True)
-for name in ("app.py", "postgres_store.py", "table_codes.py", "vercel_settings.py", "requirements.txt"):
+copyfile("app.py", out / "restaurant.py")
+copyfile("preview_entry.py", out / "app.py")
+for name in ("postgres_store.py", "table_codes.py", "vercel_settings.py", "requirements.txt"):
     copyfile(name, out / name)
 (out / ".python-version").write_text("3.13\n")
 (out / "vercel.json").write_text('{"framework":"flask","regions":["sin1"]}\n')
