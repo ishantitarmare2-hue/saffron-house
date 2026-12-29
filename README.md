@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://saffron-house-2kro.onrender.com/">
+  <a href="https://saffron-house-ishant.vercel.app/">
     <img src="docs/social-preview.png" width="100%" alt="Saffron House — QR ordering and table service for restaurants. Open the live app.">
   </a>
 </p>
@@ -10,13 +10,13 @@
   <a href="https://developer.android.com/"><img src="https://img.shields.io/badge/Android-145746?style=for-the-badge&amp;logo=android&amp;logoColor=3DDC84" alt="Android"></a>
 </p>
 <p align="center">
-  <a href="https://saffron-house-2kro.onrender.com/"><img src="https://img.shields.io/badge/Live%20Demo-66283B?style=for-the-badge&amp;logo=render&amp;logoColor=FFDA93" alt="Live Demo"></a>
+  <a href="https://saffron-house-ishant.vercel.app/"><img src="https://img.shields.io/badge/Live%20Demo-66283B?style=for-the-badge&amp;logo=vercel&amp;logoColor=FFDA93" alt="Live Demo"></a>
   <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.8/SaffronHouse-1.8.apk"><img src="https://img.shields.io/badge/APK%20Download-F1C77C?style=for-the-badge&amp;logo=android&amp;logoColor=49232E" alt="APK Download"></a>
   <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/latest"><img src="https://img.shields.io/github/v/release/ishantitarmare2-hue/saffron-house?style=for-the-badge&amp;label=Latest%20Release&amp;logo=github&amp;labelColor=49232E&amp;color=F1C77C" alt="Latest release"></a>
   <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.8"><img src="https://img.shields.io/github/downloads/ishantitarmare2-hue/saffron-house/v1.8/SaffronHouse-1.8.apk?displayAssetName=false&amp;style=for-the-badge&amp;label=APK%20Downloads&amp;logo=android&amp;logoColor=3DDC84&amp;labelColor=49232E&amp;color=145746" alt="APK downloads for v1.8"></a>
 </p>
 
-Guests scan a table card or [choose a table](https://saffron-house-2kro.onrender.com/customers), customise dishes and follow their order from the kitchen to the table. Staff review each order, coordinate four kitchen stations and confirm the bill in a password-protected workspace. The app serves six tables and works across phones, tablets and desktops.
+Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel.app/customers), customise dishes and follow their order from the kitchen to the table. Staff review each order, coordinate four kitchen stations and confirm the bill in a password-protected workspace. The app serves six tables and works across phones, tablets and desktops.
 
 ![Saffron House dining menu with plated starters, search and dietary filters](docs/screenshots/menu.webp)
 
@@ -41,7 +41,7 @@ Guests scan a table card or [choose a table](https://saffron-house-2kro.onrender
 
 ## Staff workspace
 
-[Staff sign-in](https://saffron-house-2kro.onrender.com/ops/login) requires a staff password. On phones, the menu stays at the top and closes when staff select a section or tap outside it.
+[Staff sign-in](https://saffron-house-ishant.vercel.app/ops/login) requires a staff password and email verification. A verified browser can sign in with just the password for 24 hours. On phones, the menu stays at the top and closes when staff select a section or tap outside it.
 
 ![Floor overview showing six tables and current service activity](docs/screenshots/floor.webp)
 
@@ -89,7 +89,7 @@ Guests can play **Menu Match**, **Tic-Tac-Toe**, **Guess the Dish**, **Kitchen E
 
 [**Download Saffron House 1.8 for Android**](https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.8/SaffronHouse-1.8.apk) · [Release notes](https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.8) · Android 6.0 or later · Internet required
 
-The APK opens the hosted app in Android WebView. Use **Home** to return to the start page, **Reload** to refresh or **Server** to connect to your own deployment. On iPhone, iPad and desktop, use the [web app](https://saffron-house-2kro.onrender.com/).
+Starting with v1.9, the APK opens the Vercel app in Android WebView. The old default server switches automatically. Custom server addresses are preserved. Use **Home** to return to the start page, **Reload** to refresh or **Server** to connect to your own deployment. On iPhone, iPad and desktop, use the [web app](https://saffron-house-ishant.vercel.app/).
 
 **In-app updates (v1.6 and later).** Install v1.6 or newer once from GitHub if you have an older build. The app checks for a newer stable release when it starts and hourly while in use. Tap **Updates** to check now, **Later** to hide the offer for a day, or **Update** to download it. Before opening the Android installer, the app verifies the file checksum, package, version and signing certificate. Android may ask you to allow installs from Saffron House. You confirm the installation yourself.
 
@@ -140,14 +140,17 @@ To reset a local staff password, stop the server, run `python -m flask --app app
 
 ## Deployment
 
-The [Dockerfile](Dockerfile) installs Waitress, unpacks the web assets and copies the current templates and scripts over them. The [Render blueprint](render.yaml) defines the web service. Connect it to a Neon PostgreSQL database and configure secrets in the hosting dashboard.
+The [live app](https://saffron-house-ishant.vercel.app/) runs Flask and serves static assets on Vercel with Neon PostgreSQL. From a clean checkout, run `python build_preview.py --production` to assemble `.production-build` for deployment. For isolated testing, run `python build_preview.py` and deploy `.preview-build` as a protected preview. Use separate database credentials and session secrets for each environment. See [environment checks](vercel_settings.py) for the expected roles, databases and hostnames.
+
+Keep the [Render blueprint](render.yaml) and [Dockerfile](Dockerfile) for rollback. Keep only one production deployment accepting orders at a time.
 
 | Setting | Purpose |
 |---|---|
-| `DATABASE_URL` | PostgreSQL connection string required on Render. |
-| `RESTAURANT_PASSWORD` | Initial staff password. The cloud launcher requires at least 12 characters. Use the dashboard for later changes. |
-| `RESTAURANT_PUBLIC_URL` | HTTPS origin for table links and recovery. Defaults to `RENDER_EXTERNAL_URL` on Render. |
-| `STAFF_RECOVERY_EMAIL`, `RESEND_API_KEY`, `STAFF_MAIL_FROM` | Recovery inbox, Resend API key and optional sender address for password resets. |
+| `DATABASE_URL` | Pooled Neon connection for the selected environment with TLS required. |
+| `SAFFRON_PRODUCTION_ENDPOINT` or `SAFFRON_PREVIEW_ENDPOINT` | Expected Neon endpoint ID for this environment only. |
+| `SAFFRON_SESSION_SECRET` | Random session signing secret of at least 32 characters. |
+| `RESTAURANT_PUBLIC_URL` | Canonical production HTTPS origin for table links and recovery. Preview derives its own origin. |
+| `STAFF_RECOVERY_EMAIL`, `RESEND_API_KEY`, `STAFF_MAIL_FROM` | Production inbox, Resend key and optional sender for sign-in codes and password resets. Keep the key out of previews. |
 | `RESTAURANT_WIFI_NAME`, `RESTAURANT_WIFI_PASSWORD` | Optional guest Wi-Fi defaults until staff save settings in the dashboard. |
 
 Before opening service, review the menu, prices, allergens, reward costs and preparation estimate in [app.py](app.py). Print a test card and verify that its menu opens the correct table.

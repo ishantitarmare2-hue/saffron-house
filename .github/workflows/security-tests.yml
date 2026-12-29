@@ -26,4 +26,4 @@ jobs:
           node --check static/location.js
           node --check static/games.js
       - name: Test access controls and ordering with temporary databases
-        run: python3 -m unittest -v test_security test_rewards
+        run: python3 -m unittest -v test_security test_rewards test_preview test_production

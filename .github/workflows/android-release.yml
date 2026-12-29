@@ -114,6 +114,8 @@ jobs:
 
           Install **$apk** on Android 6.0 or later. This signed update opens the hosted restaurant and requires internet access.
 
+          **Updating from an older version?** Open **Updates** in v1.6 or later, tap **Update** and confirm installation in Android. Starting with v1.9, the old default server switches to Vercel automatically. Custom servers are preserved.
+
           **SHA-256** \`$digest\`
           EOF
           gh release create "$TAG" "$apk" --verify-tag --latest --title "Saffron House $TAG" --notes-file notes.md --generate-notes
