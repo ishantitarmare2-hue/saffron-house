@@ -52,7 +52,7 @@ Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel
 | **Kitchen display** | Start and complete tickets for Tandoor, Curry, Drinks and Snacks. An order becomes ready when all its stations finish. |
 | **Payments** | Review items, payer details, tips and payment methods. Confirm payment and print an itemised receipt. |
 | **Rewards** | Search by rewards ID or quiz nickname, filter by table and visit, review points and decide pending redemptions. |
-| **[Menu management](https://saffron-house-ishant.vercel.app/ops/menu)** | Add dishes, edit descriptions, sections, allergens, prices and kitchen stations, or mark dishes sold out. Upload JPEG, PNG and WebP photos from a browser. Delete removes a dish from ordering. Restore it from the Deleted filter, then select Make available. Existing order prices stay unchanged. |
+| **[Menu management](https://saffron-house-ishant.vercel.app/ops/menu)** | Add dishes, edit descriptions, sections, allergens, prices and kitchen stations, or mark dishes sold out. Upload JPEG, PNG and WebP photos from a browser or the Android photo picker in v1.13 and later. Delete removes a dish from ordering. Restore it from the Deleted filter, then select Make available. Existing order prices stay unchanged. |
 | **Table QR codes** | Print all six cards or reprint one. Each card includes a table number, menu QR and short link. Configure guest Wi-Fi to add a join QR and manual connection details. |
 | **Account** | Change the staff password, sign out or request an email reset when recovery is configured. |
 

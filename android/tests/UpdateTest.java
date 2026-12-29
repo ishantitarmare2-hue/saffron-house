@@ -16,6 +16,8 @@ public final class UpdateTest {
         require(AndroidRelease.versionCode("v1.6") == AndroidRelease.versionCode("v1.6.0"));
         require(AndroidRelease.versionCode("v1.6.1") > AndroidRelease.versionCode("v1.6"));
         require(AndroidRelease.versionCode("v1.10") > AndroidRelease.versionCode("v1.9.99"));
+        require(AndroidRelease.versionCode("v1.13") == 1013000);
+        require(AndroidRelease.versionCode("v1.13") > AndroidRelease.versionCode("v1.12"));
         for (String bad : new String[]{"v1.6-beta", "1.6", "v1.6/other", "v1.06", "v1.1000", "v9999.0"}) {
             try { AndroidRelease.versionCode(bad); throw new AssertionError(); }
             catch (IOException expected) { }
