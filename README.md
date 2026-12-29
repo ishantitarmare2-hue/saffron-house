@@ -91,6 +91,8 @@ Guests can play **Menu Match**, **Tic-Tac-Toe**, **Guess the Dish**, **Kitchen E
 
 Starting with v1.9, the APK opens the Vercel app in Android WebView. The old default server switches automatically. Custom server addresses are preserved. Use **Home** to return to the start page, **Reload** to refresh or **Server** to connect to your own deployment. On iPhone, iPad and desktop, use the [web app](https://saffron-house-ishant.vercel.app/).
 
+**Staff access on Android (v1.12 and later).** On your own phone, sign in inside the APK and choose **Stay signed in for 24 hours**. The app saves trusted access when a staff page opens and when you leave the app. After reopening or restarting the phone, tap **Open staff workspace**. The original deadline still applies. Signing out or clearing app data ends access on that device. Use the shared-device option on shared phones.
+
 **In-app updates (v1.6 and later).** Install v1.6 or newer once from GitHub if you have an older build. The app checks for a newer stable release when it starts and hourly while in use. Tap **Updates** to check now, **Later** to hide the offer for a day, or **Update** to download it. Before opening the Android installer, the app verifies the file checksum, package, version and signing certificate. Android may ask you to allow installs from Saffron House. You confirm the installation yourself.
 
 <details>

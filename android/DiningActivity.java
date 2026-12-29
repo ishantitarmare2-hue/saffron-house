@@ -7,6 +7,7 @@ import android.os.Bundle;
 import android.print.PrintManager;
 import android.text.InputType;
 import android.view.View;
+import android.webkit.CookieManager;
 import android.webkit.WebResourceError;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebView;
@@ -15,8 +16,19 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import java.net.URI;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 
 public class DiningActivity extends Activity {
+    // CookieManager owns the HttpOnly credential. Never copy it into preferences
+    // or extend the server's deadline. Disk writes run off the UI thread.
+    private static final Executor COOKIE_WRITES = Executors.newSingleThreadExecutor();
+
+    private static void persistCookies() {
+        CookieManager cookies = CookieManager.getInstance();
+        COOKIE_WRITES.execute(cookies::flush);
+    }
+
     private WebView browser;
     private String origin;
     private boolean showingError;
@@ -46,6 +58,8 @@ public class DiningActivity extends Activity {
         updates = new AppUpdates(this, layout);
         addAction(bar, "Updates", v -> updates.check(true));
         browser = new WebView(this);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(browser, false);
         layout.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(layout);
         browser.getSettings().setJavaScriptEnabled(true);
@@ -54,6 +68,11 @@ public class DiningActivity extends Activity {
         browser.getSettings().setAllowFileAccess(false);
         browser.getSettings().setAllowContentAccess(false);
         browser.setWebViewClient(new WebViewClient() {
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                // Includes the dashboard after verification and login after sign-out.
+                if (url != null && url.startsWith(origin + "/ops/")) persistCookies();
+            }
+
             @Override public boolean shouldOverrideUrlLoading(WebView view, String url) {
                 return !url.startsWith(origin + "/");
             }
@@ -101,6 +120,7 @@ public class DiningActivity extends Activity {
     }
 
     @Override protected void onPause() {
+        persistCookies();
         updates.pause();
         super.onPause();
     }
