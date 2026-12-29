@@ -7,11 +7,7 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='saffron-house.svg', v='07') }}">
   <title>{% block title %}Saffron House{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static',filename='style.css', v='07') }}">
-  <script defer src="{{ url_for('static',filename='app.js',v='card1') }}"></script>
-  {% if demo or tab == 'floor' %}<link rel="stylesheet" href="{{ url_for('static',filename='demo.css',v=3) }}">{% endif %}
-  {% if geo_required or tab == 'location' %}
-  <script defer src="{{ url_for('static',filename='location.js', v='19') }}"></script>
-  {% endif %}
+  <script defer src="{{ url_for('static',filename='app.js',v='table2') }}"></script>
   {% if tab == 'rewards' %}
   <link rel="stylesheet" href="{{ url_for('static',filename='staff_rewards.css',v=2) }}">
   {% endif %}
@@ -21,22 +17,6 @@
   {% endif %}
 </head>
 <body class="{% block body_class %}{% endblock %}">
-  {% if phone %}
-  <div class="demo-strip"><strong>Customer demo</strong> Test orders only · No real payments</div>
-  {% elif demo %}
-  <nav class="demo-strip" aria-label="Demo controls">
-    <strong>Demo mode</strong>
-    <a href="{{ prefix }}/ops/floor">Floor</a>
-    <a href="{{ prefix }}/ops/orders">Order desk</a>
-    <a href="{{ prefix }}/ops/kitchen">Kitchen</a>
-    <a href="{{ prefix }}/ops/payments">Payments</a>
-    <a href="{{ url_for('customers') }}">Customer tables</a>
-    <form method="post" action="{{ url_for('exit_demo') }}">
-      <input type="hidden" name="csrf" value="{{ csrf_token() }}">
-      <button type="submit">Exit &amp; clear demo</button>
-    </form>
-  </nav>
-  {% endif %}
   {% block content %}{% endblock %}
 </body>
 </html>

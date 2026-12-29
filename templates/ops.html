@@ -3,35 +3,33 @@
 {% block title %}{{ tab|title }} · Saffron House Operations{% endblock %}
 {% block body_class %}ops-page{% endblock %}
 {% block content %}
-{% set section_title = {'customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password','location':'Restaurant location'}[tab] %}
+{% set section_title = {'customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
 <div class="ops-shell">
   <aside class="sidebar">
     <div class="sidebar-brand-card">
-      <a class="brand" href="{{ prefix }}/ops/floor">
+      <a class="brand" href="/ops/floor">
         <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
         <span class="house-name">Saffron <em>House</em><small>{{ section_title }}</small></span>
       </a>
-      <span class="sidebar-status"><i class="live-dot" aria-hidden="true"></i>{{ 'Demo mode' if demo else 'Service Live' }}</span>
+      <span class="sidebar-status"><i class="live-dot" aria-hidden="true"></i>Service Live</span>
       <button type="button" id="staff-menu-toggle" aria-expanded="false" aria-controls="staff-nav staff-account" hidden>Menu</button>
     </div>
 
     <nav id="staff-nav" aria-label="Staff navigation">
       <p class="sidebar-section-label">Workspace</p>
-      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('location','Restaurant location','floor'),('password','Change password','lock')] if not demo or key not in ('tables','location','password') %}
-      <a href="{{ prefix }}/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
+      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('password','Change password','lock')] %}
+      <a href="/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
         <span class="sidebar-icon-well">{{ icon(ico, 'icon sidebar-icon') }}</span>
         <span>{{ label }}</span>
         {% if tab==key %}<span class="nav-indicator" aria-hidden="true"></span>{% endif %}
       </a>
       {% endfor %}
 
-      {% if not demo %}
       <p class="sidebar-section-label portal">Portal</p>
       <a href="{{ url_for('home') }}">
         <span class="sidebar-icon-well">{{ icon('ops-home', 'icon sidebar-icon') }}</span>
         <span>Restaurant home</span>
       </a>
-      {% endif %}
     </nav>
 
     <div class="sidebar-footer" id="staff-account">
@@ -61,7 +59,7 @@
       </div>
       <div class="ops-heading-actions">
         <a class="button primary" href="{{ url_for('customers') }}">{{ icon('menu') }}<span>Customer ordering</span></a>
-        {% if tab not in ('tables','password','location','customers') %}
+        {% if tab not in ('tables','password','customers') %}
         <span class="live-label"><i aria-hidden="true"></i> Live updates</span>
         {% elif guest_origin %}
         <button type="button" class="button outline" data-print>{{ icon('print') }}<span>Print cards</span></button>
@@ -71,35 +69,7 @@
 
     {{ alerts() }}
 
-    {% if tab == 'location' %}
-    <section class="panel password-panel stack">
-      <p class="eyebrow">Dine-in security</p>
-      <h2>{{ 'Location checks active' if zone else 'Set your dining area' }}</h2>
-      <p>{% if zone %}Current radius is {{ zone.radius }} metres.{% else %}Ordering paused until a location is saved.{% endif %}
-        Check-in, ordering and reward redemption require a fresh location inside the circle.</p>
-      {% if zone and zone.saved_at %}<p class="notice">Verified database record · {{ zone.saved_at }}</p>{% endif %}
-      {% if save_error %}<p class="notice" role="alert">Save unconfirmed. {{ save_error }}</p>{% endif %}
-      <details {% if simulation %}open{% endif %}>
-        <summary>Test without a restaurant</summary>
-        <p>Try a sample 40 m radius without sharing your location, changing settings or placing orders.</p>
-        <a class="button outline" href="{{ url_for('location_settings', test=1) }}">Run location test</a>
-        {% if simulation %}
-        <ul>{% for label, allowed in simulation %}<li>{{ label }} · <strong>{{ 'Allowed' if allowed else 'Blocked' }}</strong></li>{% endfor %}</ul>
-        {% endif %}
-      </details>
-      <form class="stack" method="post" action="{{ url_for('location_settings') }}">
-        {{ csrf() }}
-        <button type="button" id="locate-restaurant" class="button outline">Use my current location</button>
-        <p id="position-info" role="status">Use this button only at the centre of your dining room, or enter the coordinates from your map pin.</p>
-        <label>Latitude<input type="number" step="any" min="-90" max="90" name="latitude" value="{{ request.form.get('latitude', zone.latitude if zone else '') }}" required></label>
-        <label>Longitude<input type="number" step="any" min="-180" max="180" name="longitude" value="{{ request.form.get('longitude', zone.longitude if zone else '') }}" required></label>
-        <label>Radius in metres (10–100)<input type="number" name="radius" min="10" max="100" value="{{ request.form.get('radius', zone.radius if zone else 40) }}" required></label>
-        <label>Staff password<input type="password" name="current_password" autocomplete="current-password" required></label>
-        <p>Saving disconnects all guest phones and cancels unused codes. Orders and bills stay open.</p>
-        <button class="button primary">Save and enforce location</button>
-      </form>
-    </section>
-    {% elif tab == 'password' %}
+    {% if tab == 'password' %}
     <section class="panel password-panel">
       <h2>Staff sign-in</h2>
       <p>Use a unique passphrase of 15–256 characters. Other staff devices will need to sign in again.</p>
@@ -117,7 +87,7 @@
         {% endfor %}
         <div class="actions">
           <button class="button primary">Save password</button>
-          <a class="button outline" href="{{ prefix }}/ops/floor">Cancel</a>
+          <a class="button outline" href="/ops/floor">Cancel</a>
         </div>
       </form>
     </section>
@@ -134,45 +104,7 @@
     </section>
     {% endif %}
     {% elif tab == 'floor' %}
-    {% if demo %}
-    <p class="notice">Each phone scans its table’s QR code and taps Join table. Use Order desk to manage all tables together. No location needed.</p>
-    {% else %}
-    <section class="demo-start">
-      <div><h2>Demo mode</h2><p>Try a full service from order to receipt. No GPS or live sales. Starting again clears your previous demo.</p></div>
-      <form class="demo-options" method="post" action="{{ url_for('start_demo') }}">
-        {{ csrf() }}<button class="button primary" name="mode" value="multi">Start multi-phone demo</button>
-        <button class="button outline">Start demo on this device</button>
-      </form>
-    </section>
-    <p class="notice"><a href="{{ url_for('location_settings') }}">{{ 'Location checks active · ' ~ zone.radius ~ ' m' if zone else 'Ordering paused · Set restaurant location' }}</a></p>
-    {% endif %}
     <div data-live class="stack ops-stack">
-      {% if demo %}
-      <section class="panel demo-pair">
-        <div class="row"><h2>Pair customer phones</h2><span class="count">{{ access.values()|sum(attribute='devices') }} connected</span></div>
-        <p>QR codes refresh automatically every 5 minutes. Each code works once. Connected phones stay signed in and share their table’s bill.</p>
-        <div class="demo-grid">
-          {% for table in tables %}
-          {% set invite = invites.get(table.id) %}
-          {% set connected = access[table.visit_id].devices if table.visit_id in access else 0 %}
-          <article id="pair-{{ table.id }}" class="demo-seat">
-            <h3>Table {{ '%02d'|format(table.id) }}</h3>
-            <small>{{ connected }} {{ 'phone' if connected == 1 else 'phones' }} connected</small>
-            {% if invite %}<small>Next QR in <span data-qr-seconds="{{ invite.expires - now }}">{{ (invite.expires - now) // 60 }}:{{ '%02d'|format((invite.expires - now) % 60) }}</span></small>{% endif %}
-            {% if invite and not invite.claimed %}
-              {% if invite.svg %}<div class="demo-qr" role="img" aria-label="Customer demo QR for table {{ table.id }}">{{ invite.svg|safe }}</div>{% endif %}
-              <label>Customer link<input readonly value="{{ invite.link }}" aria-label="Customer link for table {{ table.id }}"></label>
-            {% else %}
-              <p>{{ 'Ready to order' if connected else 'No active link' }}</p>
-            {% endif %}
-            <form method="post" action="{{ url_for('pair_phone', identifier=table.id) }}">
-              {{ csrf() }}<button class="button outline compact">{{ 'Replace QR code' if invite and not invite.claimed else 'Add another phone' if connected else 'Pair phone' }}</button>
-            </form>
-          </article>
-          {% endfor %}
-        </div>
-      </section>
-      {% endif %}
       <div class="metrics">
         <article class="panel metric-card">
           <div class="metric-head"><p class="eyebrow">Occupied tables</p><span class="metric-icon">{{ icon('floor') }}</span></div>
@@ -219,19 +151,16 @@
                 <div class="table-icon{{ ' dispatch-target' if dispatch and dispatch.table_id == table.id else '' }}"><span>T{{ '%02d'|format(table.id) }}</span></div>
                 <strong class="table-state">{{ state_label }}</strong>
                 {% set gate = access.get(table.visit_id) %}
-                {% if (zone or demo) and gate and gate.code %}
+                {% if gate and gate.code %}
                 <div class="stack">
                   <small>One-time code</small>
                   <strong data-table-code="{{ table.id }}">{{ gate.code }}</strong>
                 </div>
                 {% endif %}
                 {% if gate %}<small>{{ gate.devices }} verified {{ 'phone' if gate.devices == 1 else 'phones' }}</small>{% endif %}
-                {% if zone or demo %}{{ staff_action('table-code',table.id,'Replace code' if gate and gate.code else 'Get code','button primary compact') }}{% endif %}
+                {{ staff_action('table-code',table.id,'Replace code' if gate and gate.code else 'Get code','button primary compact') }}
                 <div class="table-spot-links">
-                  {% if demo %}<form method="post" action="{{ url_for('pair_phone',identifier=table.id) }}">
-                    {{ csrf() }}<button class="text-button">Pair phone</button>
-                  </form>{% endif %}
-                  {% if gate and (gate.devices or gate.code or table.id in invites) %}
+                  {% if gate and (gate.devices or gate.code) %}
                   {{ staff_action('revoke-devices',table.visit_id,'Revoke access','text-button') }}
                   {% endif %}
                   <a href="{{ links[table.id] }}">Guest menu</a>
@@ -317,7 +246,7 @@
           <button class="button primary" type="submit" formaction="{{ url_for('customer_export') }}">Export to Excel</button>
           <a class="button outline" href="{{ url_for('customer_desk') }}">Reset</a>
         </div>
-        <small class="muted">Excel includes all {{ 'demo ' if demo else '' }}records in the selected dates, regardless of name or mobile search. It includes full mobile numbers. Keep the file private.</small>
+        <small class="muted">Excel includes all records in the selected dates, regardless of name or mobile search. It includes full mobile numbers. Keep the file private.</small>
       </form>
       <script defer src="{{ url_for('static', filename='customer-dates.js', v=1) }}"></script>
       <strong>{{ periods[period] }}{% if period != 'all' %} · {{ start.strftime('%d %b %Y') }}{% if end != start %} – {{ end.strftime('%d %b %Y') }}{% endif %}{% endif %}</strong>

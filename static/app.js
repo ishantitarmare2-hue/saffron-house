@@ -348,34 +348,13 @@ function renderTimers() {
   });
 }
 
-// Use the server's remaining lifetime so a laptop with a different clock
-// still requests a fresh code. The server alone decides when to rotate.
-function updateDemoTimers() {
-  let due = false;
-  const now = Date.now();
-  for (const timer of document.querySelectorAll("[data-qr-seconds]")) {
-    timer.deadline ??= now + Number(timer.dataset.qrSeconds) * 1000;
-    const left = Math.ceil((timer.deadline - now) / 1000);
-    if (left <= 0) {
-      due = true;
-      timer.textContent = "refreshing…";
-    } else {
-      timer.textContent = Math.floor(left / 60) + ":" + String(left % 60).padStart(2, "0");
-    }
-  }
-  return due;
-}
-
 let refreshing = false;
 let pollAfter = 0;
 let retryDelay = 0;
 async function refresh() {
   const live = document.querySelector("[data-live]");
   if (!live || refreshing || document.hidden || Date.now() < pollAfter) return;
-  // Selecting a customer link normally pauses polling. At expiry the link
-  // is invalid, so allow the demo floor to replace it even while focused.
-  const rotate = updateDemoTimers();
-  const busy = () => live.querySelector("[data-editing]") || (!rotate && live.contains(document.activeElement));
+  const busy = () => live.querySelector("[data-editing]") || live.contains(document.activeElement);
   if (busy()) return;
   refreshing = true;
   try {
@@ -395,7 +374,6 @@ async function refresh() {
     const next = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("[data-live]");
     if (next && !busy()) {
       live.replaceWith(next);
-      updateDemoTimers();
       initializePayment();
       renderTimers();
     }
@@ -501,12 +479,6 @@ renderTimers();
 setInterval(renderTimers, 1000);
 // Stagger devices that opened a menu at the same time.
 setInterval(refresh, 4000 + Math.random() * 800);
-if (document.querySelector("[data-qr-seconds]")) {
-  updateDemoTimers();
-  setInterval(() => { if (updateDemoTimers()) refresh(); }, 1000);
-  document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
-  window.addEventListener("pageshow", event => { if (event.persisted) refresh(); });
-}
 
 // Keep the email token out of HTTP request URLs and access logs.
 const resetToken = document.getElementById("reset-token");

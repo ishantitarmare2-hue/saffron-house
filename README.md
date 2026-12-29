@@ -30,7 +30,7 @@ Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel
 |:---:|:---:|:---:|
 | ![Order with a kitchen countdown and preparation notes](docs/screenshots/orders.webp) | ![Six games and the guest's rewards balance](docs/screenshots/extras.webp) | ![Itemised bill for Table 03 with a ₹700 total](docs/screenshots/bill.webp) |
 
-1. **Join a table.** Scan the menu QR code, type the short link or choose a table manually. Guests at the same table share orders and a bill.
+1. **Join a table.** Scan the menu QR code, type the short link or choose a table manually. Browse freely, then enter the 8-digit code from staff to order. Each phone needs a separate code. Guests at the same table share orders and a bill.
 2. **Explore 137 menu items.** Search by name or filter by vegetarian and non-vegetarian dishes. Browse starters, mains, breads, drinks, desserts and ice cream. Mains include Bhaji, Dal, Rice & Biryani, Chapati & Paratha and Non-veg Curries.
 3. **Customise a dish.** Open its photo to see pricing and allergen information. Choose a portion where available, select a spice level and leave kitchen notes. Change quantities on the menu or edit the basket before submitting. Paneer Makhani has an optional Mango Lassi deal.
 4. **Follow preparation.** Orders progress through **Placed → Cooking → Ready → Served**. Each item retains its photo, quantity, portion, spice level, notes and price.
@@ -47,7 +47,7 @@ Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel
 
 | Section | What staff can do |
 |---|---|
-| **Floor overview** | Monitor active tables, respond to service calls, review daily sales and recent ratings, and close a visit for the next party. |
+| **Floor overview** | Use **Get code** for each phone. Codes expire after five minutes and work once. Hand them only to seated guests because the app does not check GPS. Monitor active tables, respond to service calls, review daily sales and recent ratings, and close a visit for the next party. |
 | **Order desk** | Check dish photos, prices and preparation details, accept or decline orders and mark ready orders as served. |
 | **Kitchen display** | Start and complete tickets for Tandoor, Curry, Drinks and Snacks. An order becomes ready when all its stations finish. |
 | **Payments** | Review items, payer details, tips and payment methods. Confirm payment and print an itemised receipt. |

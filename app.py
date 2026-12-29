@@ -1,6 +1,5 @@
 import os
 import hmac
-import math
 import secrets
 from hashlib import sha256
 from urllib.request import Request, urlopen
@@ -15,7 +14,7 @@ from datetime import datetime, timezone, timedelta
 from pathlib import Path
 from json import dumps, loads
 from time import monotonic, time
-from threading import BoundedSemaphore, Lock
+from threading import BoundedSemaphore
 
 from markupsafe import Markup
 from tempfile import TemporaryFile
@@ -405,31 +404,6 @@ def strong_password(value):
             and normalized not in {"password12345678", "saffronhouse123", "saffronhouse1234"})
 
 
-def coordinates(form):
-    lat, lon = float(form["latitude"]), float(form["longitude"])
-    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
-        raise ValueError
-    return lat, lon
-
-
-def location_matches(zone, form, now):
-    """Require the reported uncertainty circle to fit inside the dining area."""
-    try:
-        lat, lon = coordinates(form)
-        accuracy = float(form["accuracy"])
-        age = now - float(form["located_at"]) / 1000
-    except (KeyError, TypeError, ValueError, OverflowError):
-        return False
-    if not (0 < accuracy <= 50 and -15 <= age <= 60):
-        return False
-    home = math.radians(zone["latitude"])
-    here = math.radians(lat)
-    half_delta = math.radians(lon - zone["longitude"]) / 2
-    a = math.sin((here - home) / 2)**2 + math.cos(here) * math.cos(home) * math.sin(half_delta)**2
-    distance = 12742000 * math.asin(math.sqrt(min(1, a)))
-    return distance + accuracy <= zone["radius"]
-
-
 def send_staff_code(address, code):
     payload = {
         "from": os.getenv("STAFF_MAIL_FROM", "Saffron House <onboarding@resend.dev>"),
@@ -478,19 +452,10 @@ def create_app(database=None, announce=False):
         if getattr(error, "sqlite_errorcode", 0) & 255 in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
             return busy_response(error)
         raise error
-    # The Render service runs a single threaded-pool Waitress process. Each demo
-    # has a private in-memory database. Never fall back to live data on expiry.
     shared = bool(postgres_url and os.getenv("VERCEL") == "1")
     test_mail = shared and os.getenv("VERCEL_ENV") == "preview"
-    demos = {}
-    demo_lock = Lock()
-    demo_views = {"customers", "guest", "guest_action", "game_standings", "floor",
-                  "staff_action", "payment_desk", "receipt", "reward_desk", "customer_desk", "customer_export", "exit_demo",
-                  "pair_phone", "join_phone"}
 
     def db():
-        if g.get("demo"):
-            return g.practice_db
         if postgres_url and "db" not in g:
             g.db = PostgresStore(pool, starting=g.get("starting", False))
 
@@ -503,12 +468,6 @@ def create_app(database=None, announce=False):
 
     @app.teardown_appcontext
     def close_db(_error):
-        if g.pop("practice_tx", None):
-            g.db.rollback()
-        if shared and g.get("practice_db") is not None:
-            g.pop("practice_db").close()
-        if g.pop("demo_locked", False):
-            demo_lock.release()
         connection = g.pop("db", None)
         if connection is not None:
             connection.close()
@@ -523,7 +482,7 @@ def create_app(database=None, announce=False):
     def write():
         connection = db()
         try:
-            if postgres_url and not g.get("demo"):
+            if postgres_url:
                 connection.execute("BEGIN")
                 if not g.get("starting"):
                     connection.execute("SET LOCAL lock_timeout = '5s'")
@@ -533,7 +492,7 @@ def create_app(database=None, announce=False):
                 connection.execute("BEGIN IMMEDIATE")
             # Recheck after acquiring the write lock. A password change or
             # remote sign-out may have revoked a queued staff request.
-            if g.get("staff_key") and not g.get("demo"):
+            if g.get("staff_key"):
                 stamp = int(time())
                 if not one("SELECT 1 FROM staff_sessions WHERE digest=? AND expires>? AND last_seen>?",
                            (g.staff_key, stamp, stamp - 1800)):
@@ -579,19 +538,11 @@ def create_app(database=None, announce=False):
     def csrf_token():
         if "csrf" not in session:
             session["csrf"] = secrets.token_urlsafe(24)
-        if g.get("demo"):
-            return digest(session["csrf"] + g.demo)
         return session["csrf"]
 
     def end_staff_session():
         token = session.pop("staff_token", None)
         if token:
-            if shared:
-                db().execute("DELETE FROM practice_sessions WHERE owner_key=?", (digest(token),))
-            with demo_lock:
-                previous = demos.pop(digest(token), None)
-                if previous:
-                    previous[1].close()
             db().execute("DELETE FROM staff_sessions WHERE digest=?", (digest(token),))
         for field in ("staff", "staff_version", "upgrade_password", "email_verified", "browser_reference"):
             session.pop(field, None)
@@ -617,7 +568,6 @@ def create_app(database=None, announce=False):
             if not one("SELECT has_table_privilege(current_user,'public.orders','INSERT') AS enabled")["enabled"]:
                 return Response("Ordering is paused during maintenance.", status=503,
                                 headers={"Retry-After": "60"}, mimetype="text/plain")
-        demo_id = (request.view_args or {}).pop("demo_id", None)
         if request.method == "POST":
             # Check browser-provided provenance as well as the session token.
             origin = request.headers.get("Origin")
@@ -629,27 +579,19 @@ def create_app(database=None, announce=False):
             if len(request.form) > 50 or any(len(values) != 1 for _, values in request.form.lists()):
                 abort(400, "Invalid form fields.")
             expected = session.get("csrf")
-            if demo_id and expected:
-                expected = digest(expected + demo_id)
             supplied = request.form.get("csrf", "")
             if not expected or not supplied.isascii() or not secrets.compare_digest(supplied, expected):
                 abort(400, "This form expired. Reload the page and try again.")
             if any("\x00" in v for _, v in request.form.items(multi=True)):
                 abort(400)
-        if demo_id and (request.endpoint == "join_phone" or (
-                session.get("paired_demo") == demo_id and
-                request.endpoint in ("guest", "guest_action", "game_standings"))):
-            return open_phone_demo(demo_id)
-        if not demo_id and request.endpoint in ("home", "customers", "guest", "guest_action", "login"):
+        if request.endpoint in ("home", "customers", "guest", "guest_action", "login"):
             end_staff_session()
-        if demo_id or request.endpoint not in (None, "static", "home", "customers", "guest", "guest_action",
+        if request.endpoint not in (None, "static", "home", "customers", "guest", "guest_action",
                                     "game_standings", "login", "verify_login", "forgot_password", "reset_staff_password"):
             now = int(time())
             token = session.get("staff_token")
             key = digest(token) if token else None
-            # The browser cookie is scoped to /ops. Demo dashboards can use its
-            # digest for display only, never to authorize a password-only login.
-            reference = session.get("browser_reference") if demo_id else browser_key()
+            reference = browser_key()
             active = key and one("""SELECT s.last_seen, b.expires AS verified_until
                                     FROM staff_sessions s
                                     LEFT JOIN staff_browsers b ON b.digest=? AND b.recipient_hash=?
@@ -666,193 +608,6 @@ def create_app(database=None, announce=False):
                 db().execute("UPDATE staff_sessions SET last_seen=? WHERE digest=?", (now, key))
             if session.get("upgrade_password") and request.endpoint not in ("change_password", "logout"):
                 return redirect(url_for("change_password"))
-            if demo_id or request.endpoint == "start_demo":
-                if shared:
-                    return load_practice(key, demo_id, now)
-                close_db(None)
-                demo_lock.acquire()
-                g.demo_locked = True
-                for owner, (_, connection, expiry) in list(demos.items()):
-                    if expiry <= now or (owner == key and not demo_id):
-                        demos.pop(owner)
-                        connection.close()
-                if not demo_id:
-                    if len(demos) >= 8:
-                        abort(503, "All demo spaces are busy. Try again later.")
-                    demo_id = secrets.token_urlsafe(16)
-                    connection = new_practice()
-                elif key not in demos or demos[key][0] != demo_id:
-                    flash("Demo expired. Start a new demo from Floor overview.")
-                    return redirect(url_for("floor"))
-                else:
-                    connection = demos[key][1]
-                demos[key] = (demo_id, connection, now + 1800)
-                g.demo = demo_id
-                g.practice_db = connection
-
-    def new_practice():
-        connection = sqlite3.connect(":memory:", isolation_level=None, check_same_thread=False)
-        connection.row_factory = sqlite3.Row
-        connection.execute("PRAGMA foreign_keys=ON")
-        connection.executescript(SCHEMA)
-        connection.execute("""CREATE TABLE phone_invite(
-            table_id INTEGER PRIMARY KEY REFERENCES tables(id), token TEXT NOT NULL UNIQUE,
-            expires INTEGER NOT NULL, link TEXT NOT NULL, svg TEXT NOT NULL,
-            claimed INTEGER NOT NULL DEFAULT 0)""")
-        connection.executemany("INSERT INTO tables VALUES(?,?)",
-                               [(i, secrets.token_urlsafe(12)) for i in range(1, 7)])
-        return connection
-
-    def load_practice(owner, demo_id, now):
-        # Lock only the selected demo until its request commits. Each worker
-        # restores an isolated SQLite image, never a live restaurant connection.
-        conn = db()
-        conn.execute("BEGIN")
-        g.practice_tx = conn
-        conn.execute("SET LOCAL lock_timeout = '5s'")
-        if not demo_id:
-            conn.execute("SELECT pg_advisory_xact_lock(713593)")
-            conn.execute("DELETE FROM practice_sessions WHERE expires<=? OR owner_key=?", (now, owner))
-            if one("SELECT count(*) AS n FROM practice_sessions")["n"] >= 8:
-                abort(503, "All demo spaces are busy. Try again later.")
-            demo_id = secrets.token_urlsafe(16)
-            g.practice_db = new_practice()
-            conn.execute("INSERT INTO practice_sessions VALUES(?,?,?,?)",
-                         (owner, demo_id, now + 1800, g.practice_db.serialize()))
-        else:
-            row = one("""SELECT p.* FROM practice_sessions p JOIN staff_sessions s
-                         ON p.owner_key=s.digest WHERE p.demo_id=? AND p.expires>?
-                         AND s.expires>? AND s.last_seen>? FOR UPDATE OF p""",
-                      (demo_id, now, now, now - 1800))
-            if not row or (owner and owner != row["owner_key"]):
-                if not owner:
-                    abort(410, "This demo ended. Ask staff for a new QR code.")
-                flash("Demo expired. Start a new demo from Floor overview.")
-                return redirect(url_for("floor"))
-            g.practice_db = sqlite3.connect(":memory:", isolation_level=None)
-            g.practice_db.deserialize(bytes(row["payload"]))
-            g.practice_db.row_factory = sqlite3.Row
-            g.practice_db.execute("PRAGMA foreign_keys=ON")
-            if owner:
-                conn.execute("UPDATE practice_sessions SET expires=? WHERE demo_id=?", (now + 1800, demo_id))
-            else:
-                owner = row["owner_key"]
-                g.phone = True
-        g.practice_owner = owner
-        g.demo = demo_id
-
-    @app.after_request
-    def finish_practice(response):
-        conn = g.get("practice_tx")
-        if conn:
-            if response.status_code >= 500:
-                conn.rollback()
-            else:
-                if g.get("demo") and g.practice_db.total_changes:
-                    conn.execute("UPDATE practice_sessions SET payload=? WHERE demo_id=?",
-                                 (g.practice_db.serialize(), g.demo))
-                conn.commit()
-            g.pop("practice_tx")
-        return response
-
-    @app.url_defaults
-    def demo_urls(endpoint, values):
-        if endpoint in demo_views and g.get("demo"):
-            values["demo_id"] = g.demo
-
-    @app.post("/ops/demo")
-    def start_demo():
-        if request.form.get("mode") == "multi":
-            with write() as conn:
-                for table in all_rows("SELECT id FROM tables"):
-                    issue_phone_invite(conn, table["id"])
-            return redirect(url_for("floor"))
-        if request.form.get("mode") == "phone":
-            return pair_phone(1)
-        return staff_action("table-code", 1)
-
-    def open_phone_demo(demo_id):
-        # Never give the phone the owner's session or extend the owner's timeout.
-        if shared:
-            load_practice(None, demo_id, int(time()))
-            return validate_phone()
-        with demo_lock:
-            owner = next((key for key, entry in demos.items() if entry[0] == demo_id), None)
-        now = int(time())
-        if not owner or not one("""SELECT 1 FROM staff_sessions
-                WHERE digest=? AND expires>? AND last_seen>?""", (owner, now, now - 1800)):
-            abort(410, "This demo ended. Ask staff for a new QR code.")
-        close_db(None)
-        demo_lock.acquire()
-        g.demo_locked = True
-        entry = demos.get(owner)
-        if not entry or entry[0] != demo_id or entry[2] <= time():
-            abort(410, "This demo ended. Ask staff for a new QR code.")
-        g.demo, g.practice_db, g.phone = demo_id, entry[1], True
-        g.practice_owner = owner
-        return validate_phone()
-
-    def validate_phone():
-        if request.endpoint != "join_phone":
-            table = table_by_token(request.view_args["token"])
-            if not admitted_visit(table):
-                abort(410, "Table access ended. Scan a new demo QR code.")
-            if request.endpoint == "guest_action" and request.view_args["action"] == "check-in":
-                abort(403)
-
-    def issue_phone_invite(conn, table_id):
-        token = secrets.token_urlsafe(16)
-        origin = guest_origin() or request.host_url.rstrip("/")
-        link = origin + url_for("join_phone", invitation=token)
-        # Keep QR images in the private demo so floor refreshes don't make six
-        # extra authenticated requests. Only the QR encoder supplies SVG markup.
-        svg = qr_svg(link)
-        conn.execute("""INSERT INTO phone_invite(table_id,token,expires,link,svg) VALUES(?,?,?,?,?)
-                        ON CONFLICT(table_id) DO UPDATE SET token=excluded.token,claimed=0,
-                        expires=excluded.expires,link=excluded.link,svg=excluded.svg""",
-                     (table_id, token, int(time()) + 300, link, svg))
-
-    @app.post("/demo/<demo_id>/pair/<int:identifier>")
-    def pair_phone(identifier):
-        with write() as conn:
-            if not one("SELECT id FROM tables WHERE id=?", (identifier,)):
-                abort(404)
-            issue_phone_invite(conn, identifier)
-        return redirect(url_for("floor", _anchor=f"pair-{identifier}"))
-
-    @app.route("/demo/<demo_id>/join/<invitation>", methods=["GET", "POST"])
-    def join_phone(invitation):
-        invite = one("""SELECT t.id,t.token FROM phone_invite i JOIN tables t ON t.id=i.table_id
-                        WHERE i.token=? AND i.expires>? AND i.claimed=0""", (invitation, int(time())))
-        if not invite:
-            abort(410, "This link has expired or was already used. Ask staff for a new demo QR code.")
-        if request.method == "GET":
-            return render_template("join_phone.html", table=invite["id"])
-        if session.get("staff_token") and digest(session["staff_token"]) == g.practice_owner:
-            abort(400, "Open this link on a separate phone or browser.")
-        with write() as conn:
-            # Keep the rotation deadline, but retire the secret and QR immediately.
-            if not conn.execute("""UPDATE phone_invite SET claimed=1,token=?,link='',svg=''
-                                   WHERE token=? AND expires>? AND claimed=0""",
-                                (secrets.token_urlsafe(16), invitation, int(time()))).rowcount:
-                abort(410, "Ask staff for a new demo QR code.")
-            visit = visit_for(invite, create=True)
-            conn.execute("""INSERT INTO table_devices(device,visit_id,expires) VALUES(?,?,?)
-                            ON CONFLICT(device) DO UPDATE SET visit_id=excluded.visit_id, expires=excluded.expires""",
-                         (digest(member_id()), visit["id"], int(time()) + 7200))
-        session["paired_demo"] = g.demo
-        return redirect(url_for("guest", token=invite["token"]))
-
-    def exit_demo():
-        if shared:
-            g.practice_tx.execute("DELETE FROM practice_sessions WHERE demo_id=?", (g.demo,))
-        else:
-            demos.pop(digest(session["staff_token"]))[1].close()
-        g.pop("demo")
-        flash("Demo ended. Test data cleared.")
-        return redirect(url_for("floor"))
-
-    app.add_url_rule("/demo/<demo_id>/exit", view_func=exit_demo, methods=["POST"])
 
     @app.after_request
     def headers(response):
@@ -867,10 +622,9 @@ def create_app(database=None, announce=False):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-        if request.path.startswith(("/demo/", "/ops/", "/t/")):
+        if request.path.startswith(("/ops/", "/t/")):
             response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
-        geo = "(self)" if not g.get("demo") and request.endpoint in ("guest", "location_settings") else "()"
-        response.headers["Permissions-Policy"] = f"camera=(), microphone=(), geolocation={geo}"
+        response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         if app.config["SESSION_COOKIE_SECURE"]:
             response.headers["Strict-Transport-Security"] = "max-age=31536000"
         response.headers["Content-Security-Policy"] = ("default-src 'self'; img-src 'self' data:; "
@@ -879,8 +633,7 @@ def create_app(database=None, announce=False):
 
     @app.context_processor
     def globals_for_templates():
-        return dict(csrf_token=csrf_token, stations=STATIONS, methods=METHODS, reasons=REASONS, now=int(time()),
-                    demo=g.get("demo"), phone=g.get("phone"), prefix="/demo/" + g.demo if g.get("demo") else "")
+        return dict(csrf_token=csrf_token, stations=STATIONS, methods=METHODS, reasons=REASONS, now=int(time()))
 
     @app.template_filter("money")
     def money(value):
@@ -941,85 +694,9 @@ def create_app(database=None, announce=False):
                       WHERE v.table_id=? AND v.closed IS NULL AND d.device=? AND d.expires>?""",
                    (table["id"], digest(member_id()), int(time())))
 
-    def dining_zone():
-        row = one("SELECT value FROM settings WHERE key='dining_zone'")
-        return parse_zone(row["value"] if row else None)
-
-    def parse_zone(value):
-        if not value:
-            return None
-        try:
-            zone = loads(value)
-            if any(type(zone[key]) not in (int, float) for key in ("latitude", "longitude", "radius")):
-                return None
-            coordinates(zone)
-            if type(zone["radius"]) is int and 10 <= zone["radius"] <= 100:
-                return zone
-        except (ValueError, KeyError, TypeError, OverflowError):
-            pass
-        return None
-
-    def require_location():
-        if g.get("demo") and db() is g.practice_db:
-            return
-        zone = dining_zone()
-        if not zone:
-            abort(403, "Ordering paused. Staff must confirm the restaurant location first.")
-        if not location_matches(zone, request.form, time()):
-            abort(403, "Location could not be verified. Return to the restaurant menu, allow precise location and retry at your table.")
-
-    @app.route("/ops/location", methods=["GET", "POST"])
-    def location_settings():
-        def failed(reason):
-            app.logger.warning("Location save failed: %s", reason)
-            return render_template("ops.html", tab="location", zone=dining_zone(),
-                                   save_error=reason), 422
-
-        if request.method == "POST":
-            if os.getenv("RENDER") and not postgres_url:
-                return failed("Connect a persistent PostgreSQL database on Render before saving.")
-            try:
-                lat, lon = coordinates({k: request.form[k].strip().replace(",", ".")
-                                        for k in ("latitude", "longitude")})
-                radius = int(request.form["radius"])
-                if not 10 <= radius <= 100:
-                    raise ValueError
-            except (KeyError, TypeError, ValueError):
-                return failed("Enter valid coordinates and a radius of 10 to 100 metres.")
-            record = check_staff_password()
-            if not record:
-                return failed("The staff password did not match. Check it and retry.")
-            with write() as conn:
-                if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
-                    abort(403)
-                revision = secrets.token_hex(12)
-                zone = dumps(dict(latitude=lat, longitude=lon, radius=radius, revision=revision,
-                                  saved_at=datetime.now(timezone.utc).strftime("%d %b %Y, %H:%M UTC")))
-                conn.execute("""INSERT INTO settings(key,value) VALUES('dining_zone',?)
-                                ON CONFLICT(key) DO UPDATE SET value=excluded.value""", (zone,))
-                conn.execute("DELETE FROM table_codes")
-                conn.execute("DELETE FROM table_devices")
-            # Confirm the committed revision on a separate request and connection.
-            return redirect(url_for("location_settings", saved=revision))
-        zone = dining_zone()
-        if request.args.get("saved"):
-            if not zone or zone.get("revision") != request.args["saved"]:
-                return failed("The saved version could not be confirmed. Check the current pin.")
-            flash("Location saved and verified. Give seated guests fresh table codes.")
-        simulation = None
-        if request.args.get("test") == "1":
-            now = time()
-            sample = dict(latitude=10, longitude=20, radius=40)
-            point = dict(latitude=10, longitude=20, accuracy=5, located_at=now*1000)
-            simulation = [("At the centre", location_matches(sample, point, now)),
-                          ("110 m away", location_matches(sample, dict(point, latitude=10.001), now)),
-                          ("Location unavailable", location_matches(sample, {}, now))]
-        return render_template("ops.html", tab="location", zone=zone, simulation=simulation)
-
     def check_in(table):
         code = request.form.get("code", "").strip()
         with write() as conn:
-            require_location()
             now = int(time())
             entry = one("""SELECT c.* FROM table_codes c JOIN visits v ON v.id=c.visit_id
                            WHERE v.table_id=? AND v.closed IS NULL AND c.expires>? AND c.failures<8""",
@@ -1092,7 +769,7 @@ def create_app(database=None, announce=False):
                                headers={"Retry-After": str(wait)}, mimetype="text/plain"))
             conn.execute("INSERT INTO staff_attempts VALUES(?,?)", (nonce, now))
             record = one("SELECT value FROM settings WHERE key='password'")
-        password = request.form.get("current_password" if request.endpoint in ("change_password", "location_settings") else "password", "")
+        password = request.form.get("current_password" if request.endpoint == "change_password" else "password", "")
         with hash_slots:
             valid = record and check_password_hash(record["value"], password)
         if valid:
@@ -1132,7 +809,6 @@ def create_app(database=None, announce=False):
                                            (record["value"],)):
                             # A password-only login never extends the original email check.
                             start_staff_session(conn, deadline=trusted["expires"])
-                            session["browser_reference"] = browser_key()
                             return redirect(url_for("floor"))
                 return issue_login_code(record)
             flash("That password did not match.")
@@ -1223,7 +899,6 @@ def create_app(database=None, announce=False):
                             conn.execute("INSERT INTO staff_browsers VALUES(?,?,?)",
                                          (digest(token), row["recipient_hash"], now + browser_lifetime))
                             response.set_cookie(browser_cookie, token, max_age=browser_lifetime, **cookie_options)
-                            session["browser_reference"] = digest(token)
                         else:
                             response.delete_cookie(browser_cookie, **cookie_options)
                         return response
@@ -1441,10 +1116,9 @@ def create_app(database=None, announce=False):
 
     @app.get("/t/<token>")
     def guest(token):
-        # Resolve seating, admission and location in one fresh database snapshot.
+        # Resolve seating and admission in one fresh database snapshot.
         state = one("""SELECT t.id, v.id AS visit_id, v.split,
-                       (SELECT MAX(id) FROM visits WHERE table_id=t.id AND closed IS NOT NULL) AS previous,
-                       (SELECT value FROM settings WHERE key='dining_zone') AS zone
+                       (SELECT MAX(id) FROM visits WHERE table_id=t.id AND closed IS NOT NULL) AS previous
                        FROM tables t
                        LEFT JOIN table_devices d ON d.device=? AND d.expires>?
                        LEFT JOIN visits v ON v.id=d.visit_id AND v.table_id=t.id AND v.closed IS NULL
@@ -1454,7 +1128,6 @@ def create_app(database=None, announce=False):
         table = dict(id=state["id"], token=token)
         seating = f"seating-{state['previous'] or 0}"
         visit = dict(id=state["visit_id"], split=state["split"]) if state["visit_id"] else None
-        geo_required = not g.get("demo") and parse_zone(state["zone"]) is not None
         tab = request.args.get("view", "menu")
         if not visit or tab not in ("menu", "orders", "service", "bill", "extras"):
             tab = "menu"
@@ -1483,17 +1156,11 @@ def create_app(database=None, announce=False):
         scores = all_rows("""SELECT MIN(nickname) AS nickname,SUM(correct) AS points FROM quiz_answers WHERE visit_id=?
             GROUP BY member_id ORDER BY points DESC,nickname""", (visit["id"],)) if tab == "extras" else []
         question = QUIZ[len(answers)] if len(answers) < len(QUIZ) else None
-        demo_code = one("""SELECT code FROM table_codes c JOIN visits v ON v.id=c.visit_id
-                           WHERE v.table_id=? AND v.closed IS NULL AND c.expires>? AND c.failures<8""",
-                        (table["id"], int(time()))) if g.get("demo") and not visit else None
-        # Release the pool slot or demo lock before rendering the response.
-        if not g.get("practice_tx"):
-            close_db(None)
-        can_order = bool((geo_required or g.get("demo")) and visit and not visit["split"])
+        close_db(None)
+        can_order = bool(visit and not visit["split"])
         return render_template(
             "guest.html", table=table, token=token, seating=seating, dish_photos=DISH_PHOTOS,
             menu_cards=menu_cards(can_order) if tab == "menu" else None,
-            geo_required=geo_required, demo_code=demo_code,
             visit=visit, orders=orders, bill=bill,
             calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
@@ -1519,8 +1186,6 @@ def create_app(database=None, announce=False):
             visit = admitted_visit(table)
             if visit is None:
                 abort(403, "Ordering access is required. Reopen the menu and ask your server for a table code.")
-            if action in ("order", "redeem"):
-                require_location()
             stamp = int(time())
             visit_id = visit["id"]
             if request.form.get("visit") != str(visit_id) and request.form.get("visit") != seating_key(table):
@@ -1858,7 +1523,7 @@ def create_app(database=None, announce=False):
 
     def export_rows(bounds):
         sql = customer_query(bounds) + customer_sort
-        if postgres_url and not g.get("demo"):
+        if postgres_url:
             connection = db().connection
             with connection.transaction(), connection.cursor(name="customer_export") as cursor:
                 cursor.execute(sql.replace("?", "%s"), bounds)
@@ -1870,8 +1535,7 @@ def create_app(database=None, announce=False):
     def customer_export():
         from xlsxwriter import Workbook
 
-        demo = bool(g.get("demo"))
-        label = "Demo-Customers" if demo else "Customers"
+        label = "Customers"
         period, start, end, bounds = customer_dates()
         suffix = f"All-{end}" if period == "all" else str(start) if start == end else f"{start}_to_{end}"
         filename = f"Saffron-House-{label}-{suffix}.xlsx"
@@ -2001,19 +1665,7 @@ def create_app(database=None, announce=False):
                 (SELECT COUNT(*) FROM table_devices d WHERE d.visit_id=v.id AND d.expires>?) AS devices
                 FROM visits v LEFT JOIN table_codes c ON c.visit_id=v.id AND c.expires>? AND c.failures<8
                 WHERE v.closed IS NULL""", (stamp, stamp))}
-        invites = {}
-        if g.get("demo") and tab == "floor":
-            # Floor polling renews only existing slots. Closing or revoking a
-            # table deletes its slot, so it stays off until staff pair it again.
-            due = all_rows("SELECT table_id FROM phone_invite WHERE expires<=?", (stamp,))
-            if due:
-                with write() as conn:
-                    for row in due:
-                        issue_phone_invite(conn, row["table_id"])
-            invites = {r["table_id"]: r for r in all_rows("SELECT * FROM phone_invite")}
         return render_template("ops.html", tab=tab, tables=tables, access=access, calls=calls, dish_photos=DISH_PHOTOS,
-                               invites=invites,
-                               zone=dining_zone() if tab == "floor" else None,
                                payments=payments, reviews=reviews, sales=sales, count=count, links=links, wifi=guest_wifi() if tab == "tables" else None, guest_origin=origin, stamp=stamp, dispatch=dispatch)
 
     @app.post("/ops/action/<action>/<int:identifier>")
@@ -2073,8 +1725,6 @@ def create_app(database=None, announce=False):
                     tab = "payments"
                 conn.execute("UPDATE payments SET confirmed=? WHERE id=? AND confirmed IS NULL AND visit_id IN (SELECT id FROM visits WHERE closed IS NULL)", (stamp, identifier))
             elif action == "table-code":
-                if not g.get("demo") and not dining_zone():
-                    return redirect(url_for("location_settings"))
                 table = one("SELECT id FROM tables WHERE id=?", (identifier,))
                 if not table:
                     abort(404)
@@ -2086,16 +1736,12 @@ def create_app(database=None, announce=False):
                                 ON CONFLICT(visit_id) DO UPDATE SET code=excluded.code,
                                 expires=excluded.expires, failures=0""", (visit["id"], code, stamp + 300))
             elif action == "revoke-devices":
-                if g.get("demo"):
-                    conn.execute("DELETE FROM phone_invite WHERE table_id IN (SELECT table_id FROM visits WHERE id=? AND closed IS NULL)", (identifier,))
                 conn.execute("DELETE FROM table_devices WHERE visit_id=?", (identifier,))
                 conn.execute("DELETE FROM table_codes WHERE visit_id=?", (identifier,))
                 flash("Ordering access removed. The bill and orders are unchanged.")
             elif action == "close":
                 closed = conn.execute("UPDATE visits SET closed=? WHERE id=? AND closed IS NULL", (stamp, identifier))
                 if closed.rowcount:
-                    if g.get("demo"):
-                        conn.execute("DELETE FROM phone_invite WHERE table_id IN (SELECT table_id FROM visits WHERE id=?)", (identifier,))
                     conn.execute("DELETE FROM table_devices WHERE visit_id=?", (identifier,))
                     conn.execute("DELETE FROM table_codes WHERE visit_id=?", (identifier,))
                     pending = all_rows("""SELECT om.member_id, om.redeemed, o.id FROM order_members om
@@ -2113,17 +1759,7 @@ def create_app(database=None, announce=False):
             else:
                 flash(f"Reward #{identifier} rejected. {order['redeemed']} points returned to the customer.")
             return redirect(destination)
-        if g.get("demo") and action == "table-code":
-            return redirect(url_for("customers", table_id=identifier))
-        prefix = "/demo/" + g.demo if g.get("demo") else ""
-        return redirect(f"{prefix}/ops/{tab}")
-
-    # Mirror only service routes. Credentials, location, Wi-Fi and QR settings
-    # are deliberately absent from the demo namespace.
-    for rule in list(app.url_map.iter_rules()):
-        if rule.endpoint in demo_views and not rule.rule.startswith("/demo/") and rule.rule != "/ops/tables":
-            app.add_url_rule("/demo/<demo_id>" + rule.rule, rule.endpoint,
-                             app.view_functions[rule.endpoint], methods=rule.methods - {"OPTIONS", "HEAD"})
+        return redirect(f"/ops/{tab}")
 
     @app.cli.command("reset-password")
     def reset_password():

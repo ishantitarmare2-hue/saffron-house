@@ -8,7 +8,7 @@
       <label>Your name (optional)<input name="guest_name" autocomplete="name" maxlength="60" placeholder="Your name"></label>
       <label>Mobile (optional)<input type="tel" name="mobile" autocomplete="tel" maxlength="24" pattern="[+]?[0-9]{7,15}" title="7–15 digits with an optional + prefix" placeholder="+91…"></label>
     </div>
-    <small>{% if demo %}Use fictional details for this demo.{% else %}If you enter your details, Saffron House will save them with this visit and your food review for staff follow-up. Leave blank to skip or keep details you already shared.{% endif %}</small>
+    <small>If you enter your details, Saffron House will save them with this visit and your food review for staff follow-up. Leave blank to skip or keep details you already shared.</small>
   </div>
 {% endmacro %}
 {% block content %}
@@ -17,13 +17,13 @@
 {% set active_calls = calls|rejectattr('arrived')|list|length %}
 <header class="guest-header">
   <div class="guest-width topbar">
-    <a class="brand" aria-label="Saffron House home" href="{{ url_for('guest',token=token) if phone else url_for('floor') if demo else url_for('home') }}">
+    <a class="brand" aria-label="Saffron House home" href="{{ url_for('home') }}">
       <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
       <span class="brand-text">Saffron House<small>Dine-in experience</small></span>
     </a>
     <div class="topbar-actions">
       <span class="table-tag"><i class="live-dot" aria-hidden="true"></i>Table {{ '%02d'|format(table.id) }}</span>
-      {% if not phone %}<a class="icon-pill" href="{{ url_for('floor') if demo else url_for('home') }}" aria-label="Back to restaurant home" title="{{ 'Demo floor' if demo else 'Restaurant home' }}">{{ icon('home') }}</a>{% endif %}
+      <a class="icon-pill" href="{{ url_for('home') }}" aria-label="Back to restaurant home" title="Restaurant home">{{ icon('home') }}</a>
     </div>
   </div>
 </header>
@@ -47,24 +47,15 @@
 
 <main class="guest-width guest-main" data-token="{{ token }}" data-visit="{{ seating }}" data-deal-price="{{ deal_price }}">
   {{ alerts() }}
-  {% if not geo_required and not demo %}
-  <section class="panel stack" id="check-in">
-    <h2>Ordering paused</h2>
-    <p>Browse the menu while staff set up the restaurant location.</p>
-  </section>
-  {% elif not visit %}
+  {% if not visit %}
   <section class="panel stack" id="check-in">
     <p class="eyebrow">Dine-in ordering · Table {{ '%02d'|format(table.id) }}</p>
     <h2>Unlock ordering</h2>
-    {% if demo %}
-    <p>Practice only. No location or real payment is needed. {% if demo_code %}Verify the prefilled test code, place an order, then open Order desk above.{% else %}Use Get code on the <a href="{{ prefix }}/ops/floor">demo floor</a> for this table.{% endif %}</p>
-    {% else %}
-    <p>Browse the menu below. To order, ask your server for a one-time code for this phone. It expires in 5 minutes.</p>{% endif %}
-    {% if geo_required %}<p>Allow precise location to verify your table and each order. We don’t save your coordinates. If using an older APK, update it or open this menu in your browser.</p>{% endif %}
-    <form class="stack" method="post" data-location action="{{ url_for('guest_action', token=token, action='check-in') }}">
+    <p>Browse the menu below. To order, ask your server for a one-time code for this phone. It expires in 5 minutes.</p>
+    <form class="stack" method="post" action="{{ url_for('guest_action', token=token, action='check-in') }}">
       {{ csrf() }}
       <label>Table code
-        <input name="code" {% if demo_code %}value="{{ demo_code.code }}"{% endif %} type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8"
+        <input name="code" type="text" inputmode="numeric" pattern="[0-9]{8}" maxlength="8"
                autocomplete="one-time-code" placeholder="8 digits" required>
       </label>
       <button class="button primary" type="submit">Verify table {{ '%02d'|format(table.id) }}</button>
@@ -145,7 +136,7 @@
 
   <a class="photo-credits" href="{{ url_for('static',filename='dishes/credits.html') }}">Menu photo credits</a>
 
-  {% if (geo_required or demo) and visit and not visit.split %}
+  {% if visit and not visit.split %}
   <button type="button" class="button primary basket-button" id="open-basket" disabled>
     <span class="basket-cta-left">{{ icon('bill') }}<span>Review order</span></span>
     <span class="basket-pill" id="basket-count" aria-live="polite">0 items · ₹0</span>
@@ -176,9 +167,7 @@
           <input type="checkbox" id="dish-deal">
           <span><strong>Add Mango Lassi · {{ deal_price|money }} each</strong><small>Meal deal · contains milk</small></span>
         </label>
-        {% if not geo_required and not demo %}
-        <p class="notice">Ordering paused until staff confirm the location.</p>
-        {% elif not visit %}
+        {% if not visit %}
         <p class="notice">Close this photo and enter your table code at the top of the menu to order.</p>
         {% elif not visit.split %}
         <button class="button primary wide" id="add-dish">Add to order</button>
@@ -190,7 +179,7 @@
   </dialog>
 
   <dialog id="basket-dialog" aria-labelledby="basket-title">
-    <form action="{{ url_for('guest_action',token=token,action='order') }}" method="post" id="basket-form" data-location>
+    <form action="{{ url_for('guest_action',token=token,action='order') }}" method="post" id="basket-form">
       {{ csrf() }}<input type="hidden" name="visit" value="{{ visit_key }}"><input type="hidden" name="request_id" value="{{ request_id }}"><input id="basket-data" type="hidden" name="cart">
       <button class="close-button" type="button" data-close aria-label="Close">{{ icon('close') }}</button>
       <div class="dialog-body">
@@ -220,7 +209,6 @@
         </template>
         {% if visit %}{{ guest_details() }}{% endif %}
         <label class="guests-field">Number of guests at table<input name="guests" type="number" min="1" max="12" value="2" required></label>
-        {% if geo_required %}<small>Your phone will check your location before sending this order.</small>{% endif %}
         <button class="button primary wide" id="place-order">Place order</button>
       </div>
     </form>
@@ -439,16 +427,14 @@
       <div class="reward-grid">
         {% for key,cost in rewards.items() %}
         {% set dish = reward_menu[key] %}
-        <form class="reward-choice" method="post" data-location action="{{ url_for('guest_action',token=token,action='redeem') }}" data-cost="{{ cost }}">
+        <form class="reward-choice" method="post" action="{{ url_for('guest_action',token=token,action='redeem') }}" data-cost="{{ cost }}">
           {{ csrf() }}
           <input type="hidden" name="visit" value="{{ visit_key }}">
           <input type="hidden" name="request_id" value="{{ request_id }}-{{ key }}">
           <input type="hidden" name="reward" value="{{ key }}">
           <img width="72" height="72" src="{{ url_for('static',filename='dishes/' ~ dish[7] ~ '.webp') }}" alt="">
           <div><h3>{{ dish[0] }}</h3><small>{{ cost }} pts · Contains {{ dish[4]|lower }}</small></div>
-          {% if not geo_required and not demo %}
-          <button type="button" disabled>Ordering paused</button>
-          {% elif visit and visit.split %}
+          {% if visit and visit.split %}
           <button type="button" disabled>Payment started</button>
           {% else %}
           <button type="submit" aria-label="Redeem {{ dish[0] }} for {{ cost }} points" {% if balance < cost %}disabled{% endif %}>{{ 'Need ' ~ (cost - balance) ~ ' more pts' if balance < cost else 'Redeem · ' ~ cost ~ ' pts' }}</button>

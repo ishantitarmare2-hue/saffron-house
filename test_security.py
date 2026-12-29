@@ -11,7 +11,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from app import create_app, location_matches
+from app import create_app
 from time import time
 from threading import local
 
@@ -33,17 +33,6 @@ def verify(client, code):
     return client.post("/ops/verify", data=dict(csrf=csrf, code=code))
 
 
-def set_zone(path, value='{"latitude":10,"longitude":20,"radius":40}'):
-    with closing(sqlite3.connect(path)) as conn, conn:
-        conn.execute("DELETE FROM settings WHERE key='dining_zone'")
-        if value is not None:
-            conn.execute("INSERT INTO settings VALUES('dining_zone',?)", (value,))
-
-
-def at_table():
-    return dict(latitude=10, longitude=20, accuracy=5, located_at=int(restaurant.time()*1000))
-
-
 def issue_code(staff, table=1):
     with staff.session_transaction() as session:
         csrf = session["csrf"]
@@ -55,7 +44,7 @@ def check_in(staff, guest, path, table=1):
     guest.get(path)
     with guest.session_transaction() as session:
         csrf = session["csrf"]
-    return guest.post(path + "/check-in", data=dict(**at_table(), csrf=csrf, code=issue_code(staff, table)))
+    return guest.post(path + "/check-in", data=dict(csrf=csrf, code=issue_code(staff, table)))
 
 
 class SecurityTests(unittest.TestCase):
@@ -70,7 +59,6 @@ class SecurityTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.app = create_app(self.db)
         self.app.testing = True
-        set_zone(self.db)
         self.client = self.app.test_client()
 
     def csrf(self, client):
@@ -101,8 +89,24 @@ class SecurityTests(unittest.TestCase):
             self.assertNotIn('data-plus', page.text)
             self.assertNotIn('id="open-basket"', page.text)
         self.assertNotIn(self.csrf(guest), other.get(path).text)
-        set_zone(self.db, None)
-        self.assertNotIn('data-plus', guest.get(path).text)
+
+    def test_code_only_ordering(self):
+        staff = self.client
+        self.login(staff)
+        floor = staff.get("/ops/floor").text
+        self.assertNotIn("Demo mode", floor)
+        self.assertNotIn("Restaurant location", floor)
+        self.assertEqual(staff.get("/ops/location").status_code, 404)
+        self.assertEqual(staff.post("/ops/demo", data=dict(csrf=self.csrf(staff))).status_code, 404)
+        self.assertEqual(staff.get("/demo/old/ops/floor").status_code, 404)
+        guest = self.app.test_client()
+        path = guest.get("/m/1").location
+        page = guest.get(path)
+        self.assertIn("Unlock ordering", page.text)
+        self.assertNotIn("location.js", page.text)
+        self.assertIn("geolocation=()", page.headers["Permissions-Policy"])
+        check_in(staff, guest, path)
+        self.assertIn('id="open-basket"', guest.get(path).text)
 
     def test_public_photo_cache(self):
         # Production photos are unpacked from web.zip during the Docker build.
@@ -122,7 +126,7 @@ class SecurityTests(unittest.TestCase):
         self.assertRegex(code, r"^[0-9]{6}$")
         self.assertNotIn(code, c.get("/ops/verify").text)
         self.assertEqual(c.get("/ops/floor").location, "/ops/login")
-        self.assertEqual(c.post("/ops/demo", data=dict(csrf=self.csrf(c))).location, "/ops/login")
+        self.assertEqual(c.post("/ops/demo", data=dict(csrf=self.csrf(c))).status_code, 404)
         previous = c.get_cookie("session").value
         self.assertEqual(verify(c, code).location, "/ops/floor")
         self.assertEqual(c.get("/ops/floor").status_code, 200)
@@ -158,17 +162,15 @@ class SecurityTests(unittest.TestCase):
             self.assertEqual(self.begin_login(c).location, "/ops/verify")
             self.assertEqual(self.send.call_count, 2)
 
-    def test_dashboard_email_timer_in_live_and_demo_views(self):
+    def test_dashboard_email_timer_in_live_views(self):
         c = self.client
         with patch("app.time", return_value=100000) as clock:
             self.login(c)
             clock.return_value += 125
-            for tab in ("floor", "orders", "kitchen", "payments", "rewards", "password", "tables", "location"):
+            for tab in ("floor", "orders", "kitchen", "payments", "rewards", "password", "tables"):
                 page = c.get("/ops/" + tab)
                 self.assertEqual(page.status_code, 200)
                 self.assertIn("23h 57m 55s", page.text)
-            demo = c.post("/ops/demo", data=dict(csrf=self.csrf(c), mode="multi"), follow_redirects=True)
-            self.assertIn("23h 57m 55s", demo.text)
             c.post("/ops/logout", data=dict(csrf=self.csrf(c)))
             self.assertNotIn("staff-verification", self.app.test_client().get("/m/1", follow_redirects=True).text)
             self.assertEqual(self.send.call_count, 1)
@@ -308,15 +310,6 @@ class SecurityTests(unittest.TestCase):
         values = [v.text for v in sheet.findall(".//{*}t")]
         for text in ("0012345678", "+910001234567", "=1+2", "{=3+4}", "Earlier feedback", "Guest 29"):
             self.assertIn(text, values)
-        demo = staff.post("/ops/demo", data=dict(csrf=self.csrf(staff), mode="multi"), follow_redirects=True)
-        prefix = demo.request.path.split("/ops/")[0]
-        page = staff.get(prefix + "/ops/customers").text
-        self.assertIn(prefix + path, page)
-        csrf = re.search(r'name="csrf" value="([^"]+)"', page)[1]
-        with staff.post(prefix + path, data=dict(csrf=csrf)) as result:
-            self.assertIn("Demo-Customers", result.headers["Content-Disposition"])
-            with ZipFile(BytesIO(result.data)) as workbook:
-                self.assertNotIn(b"Guest 29", workbook.read("xl/worksheets/sheet1.xml"))
         staff.post("/ops/logout", data=dict(csrf=self.csrf(staff)))
 
     def test_private_guest_records_and_individual_reviews(self):
@@ -328,7 +321,7 @@ class SecurityTests(unittest.TestCase):
         def post(c, url, **data):
             return c.post(url, data=dict(csrf=self.csrf(c), **data)).status_code
         order = dict(visit="1", guests=2, request_id=secrets.token_urlsafe(), guest_name="Asha",
-                     cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Mild", notes="")]), **at_table())
+                     cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Mild", notes="")]))
         self.assertEqual(post(a, path+"/order", mobile="invalid", **order), 400)
         self.assertEqual(post(a, path+"/order", mobile="+91 90000 00001", **order), 302)
         self.assertEqual(post(staff, "/ops/action/send/1"), 302)
@@ -365,7 +358,7 @@ class SecurityTests(unittest.TestCase):
             result = client.post(url, data=dict(csrf=self.csrf(client), **fields))
             self.assertEqual(result.status_code, 302)
         post(guest, path+"/order", visit="1", guests=3, request_id=secrets.token_urlsafe(),
-             cart=json.dumps([dict(id=1, qty=10, size="Full", spice="Mild", notes="")]), **at_table())
+             cart=json.dumps([dict(id=1, qty=10, size="Full", spice="Mild", notes="")]))
         post(staff, "/ops/action/send/1")
         for status in ("Queued", "Preparing"):
             post(staff, "/ops/action/ticket/1", station=restaurant.MENU[1][6], current=status)
@@ -388,214 +381,6 @@ class SecurityTests(unittest.TestCase):
         receipt = staff.get("/ops/payments/1/receipt").text
         self.assertIn("−₹107", receipt)
         self.assertIn("₹1,067", receipt)
-
-    def test_demo_full_service_isolated_from_live(self):
-        set_zone(self.db, None)
-        c = self.client
-        self.login(c)
-        live = self.csrf(c)
-        self.assertIn("Start demo", c.get("/ops/floor").text)
-        menu = c.post("/ops/demo", data=dict(csrf=live), follow_redirects=True)
-        path = menu.request.path
-        self.assertTrue(path.startswith("/demo/"), path)
-        prefix = path.split("/t/")[0]
-        self.assertNotIn("location.js", menu.text)
-        self.assertIn('action="' + path + '/check-in"', menu.text)
-        code = re.search(r'name="code" value="(\d{8})"', menu.text)[1]
-        csrf = re.search(r'name="csrf" value="([^"]+)"', menu.text)[1]
-        self.assertNotEqual(csrf, live)
-        self.assertEqual(c.post("/ops/action/close/1", data=dict(csrf=csrf)).status_code, 400)
-        other = self.app.test_client()
-        self.assertEqual(other.get(path).location, "/ops/login")
-        self.login(other)
-        self.assertNotIn(code, other.get(path).text)
-        self.assertEqual(c.get(prefix+"/ops/location").status_code, 404)
-
-        def post(url, **values):
-            r = c.post(url, data=dict(csrf=csrf, **values))
-            self.assertEqual(r.status_code, 302, r.text[:250])
-            self.assertTrue(r.location.startswith(prefix+"/"), r.location)
-            return c.get(r.location).text
-
-        self.assertIn('id="open-basket"', post(path+"/check-in", code=code))
-        post(path+"/order", visit="1", guests=2, request_id=secrets.token_urlsafe(),
-             cart=json.dumps([dict(id=1, qty=2, size="Full", spice="Mild", notes="Demo test")]))
-        for page in ("floor", "orders", "kitchen", "payments", "rewards", "customers"):
-            html = c.get(prefix+"/ops/"+page).text
-            self.assertIn('class="demo-strip"', html)
-            self.assertNotIn('action="/ops/action/', html)
-        self.assertIn("Demo test", c.get(prefix+"/ops/orders").text)
-        actions = prefix + "/ops/action/"
-        post(actions+"send/1")
-        for status in ("Queued", "Preparing"):
-            post(actions+"ticket/1", station=restaurant.MENU[1][6], current=status)
-        post(actions+"serve/1")
-        post(path+"/pay", visit="1", split=1, method="Cash", payer="Demo guest")
-        post(actions+"confirm/1", source="payments")
-        self.assertIn("DEMO · No payment collected", c.get(prefix+"/ops/payments/1/receipt").text)
-        post(actions+"close/1")
-        self.assertEqual(c.post(prefix+"/exit", data=dict(csrf=csrf)).location, "/ops/floor")
-        self.assertNotIn("demo-strip", c.get(path).text)
-        self.assertIn("Ordering paused", c.get("/ops/floor").text)
-        with closing(sqlite3.connect(self.db)) as conn:
-            for table in ("orders", "visits", "payments", "table_codes", "table_devices"):
-                self.assertEqual(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0], 0)
-
-    @patch.dict(os.environ, RESTAURANT_PUBLIC_URL="https://saffron-house-2kro.onrender.com")
-    def test_two_device_demo(self):
-        set_zone(self.db, None)
-        staff, phone = self.client, self.app.test_client()
-        self.login(staff)
-        floor = staff.post("/ops/demo", data=dict(csrf=self.csrf(staff), mode="phone"),
-                           follow_redirects=True)
-        prefix = floor.request.path.split("/ops/")[0]
-        def form_token(page):
-            return re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
-        def invitation(page):
-            return re.search(r'readonly value="https://[^/]+(/demo/[^"]+/join/[^"]+)"', page.text)[1]
-        link = invitation(floor)
-        csrf = form_token(floor)
-        self.assertIn(restaurant.qr_svg(os.environ["RESTAURANT_PUBLIC_URL"]+link), floor.text)
-        with patch("app.time", return_value=time()+305):
-            self.assertEqual(phone.get(link).status_code, 410)
-        staff.post(prefix+"/pair/1", data=dict(csrf=csrf))
-        replacement = staff.post(prefix+"/pair/2", data=dict(csrf=csrf), follow_redirects=True)
-        self.assertEqual(phone.get(link).status_code, 410)
-        link = re.findall(r'readonly value="https://[^/]+(/demo/[^"]+/join/[^"]+)"', replacement.text)[1]
-        join = phone.get(link)
-        self.assertIn("Table 02", join.text)
-        token = form_token(join)
-        self.assertEqual(phone.post(link).status_code, 400)
-        menu = phone.post(link, data=dict(csrf=token), follow_redirects=True)
-        path = menu.request.path
-        self.assertIn('id="open-basket"', menu.text)
-        self.assertNotIn("location.js", menu.text)
-        self.assertNotIn("/ops/", menu.text)
-        self.assertEqual(self.app.test_client().get(link).status_code, 410)
-        self.assertEqual(phone.get(prefix+"/ops/orders").location, "/ops/login")
-        self.assertEqual(phone.post(prefix+"/exit", data=dict(csrf=token)).location, "/ops/login")
-        first = staff.get(prefix+"/m/1").location
-        self.assertEqual(phone.get(first).status_code, 410)
-        order = dict(csrf=token, visit="1", guests=1, request_id=secrets.token_urlsafe(),
-                     cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Hot", notes="Phone demo")]))
-        self.assertEqual(phone.post(path+"/order", data=order).status_code, 302)
-        self.assertIn("Phone demo", staff.get(prefix+"/ops/orders").text)
-        self.assertNotIn("Phone demo", staff.get("/ops/orders").text)
-        def action(name, **values):
-            self.assertEqual(staff.post(prefix+"/ops/action/"+name, data=dict(csrf=csrf, **values)).status_code, 302)
-        action("send/1")
-        for status in ("Queued", "Preparing"):
-            action("ticket/1", station=restaurant.MENU[1][6], current=status)
-        action("serve/1")
-        self.assertIn("Phone demo", phone.get(path+"?view=bill").text)
-        self.assertEqual(phone.post(path+"/pay", data=dict(csrf=token, visit="1", split=1,
-                                                           method="UPI", payer="Phone guest")).status_code, 302)
-        self.assertIn("Phone guest", staff.get(prefix+"/ops/payments").text)
-        action("confirm/1", source="payments")
-        action("revoke-devices/1")
-        self.assertEqual(phone.post(path+"/order", data=order).status_code, 410)
-        new_link = invitation(staff.post(prefix+"/pair/1", data=dict(csrf=csrf), follow_redirects=True))
-        staff.post(prefix+"/exit", data=dict(csrf=csrf))
-        self.assertEqual(phone.get(new_link).status_code, 410)
-        self.assertEqual(phone.get(path).status_code, 410)
-        self.assertIn("Ordering paused", staff.get("/ops/floor").text)
-
-    @patch.dict(os.environ, RESTAURANT_PUBLIC_URL="https://saffron-house-2kro.onrender.com")
-    def test_six_demo_tables_concurrent_orders(self):
-        from concurrent.futures import ThreadPoolExecutor
-        from threading import Barrier
-        set_zone(self.db, None)
-        staff = self.client
-        self.login(staff)
-        floor = staff.post("/ops/demo", data=dict(csrf=self.csrf(staff), mode="multi"),
-                           follow_redirects=True)
-        prefix = floor.request.path.split("/ops/")[0]
-        def token(page):
-            return re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
-        def links(page):
-            return re.findall(r'readonly value="https://[^/]+(/demo/[^"]+/join/[^"]+)"', page.text)
-        urls = links(floor)
-        self.assertEqual(len(set(urls)), 6)
-        for url in urls:
-            self.assertIn(restaurant.qr_svg(os.environ["RESTAURANT_PUBLIC_URL"]+url), floor.text)
-        csrf = token(floor)
-        refreshed = staff.post(prefix+"/pair/3", data=dict(csrf=csrf), follow_redirects=True)
-        self.assertEqual(links(refreshed)[:2], urls[:2])
-        self.assertEqual(links(refreshed)[3:], urls[3:])
-        self.assertEqual(self.app.test_client().get(urls[2]).status_code, 410)
-        ready = Barrier(6, timeout=15)
-        def diner(pair):
-            number, url = pair
-            phone = self.app.test_client()
-            join = phone.get(url)
-            self.assertIn(f"Table {number:02d}", join.text)
-            form = token(join)
-            path = phone.post(url, data=dict(csrf=form)).location
-            self.assertIn('id="open-basket"', phone.get(path).text)
-            ready.wait()
-            data = dict(csrf=form, visit="seating-0", guests=1, request_id=secrets.token_urlsafe(),
-                        cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Hot", notes=f"Diner {number}")]))
-            self.assertEqual(phone.post(path+"/order", data=data).status_code, 302)
-            return phone, path
-        with ThreadPoolExecutor(max_workers=6) as pool:
-            guests = list(pool.map(diner, enumerate(links(refreshed), 1)))
-        desk = staff.get(prefix+"/ops/orders").text
-        for n, (phone, path) in enumerate(guests, 1):
-            self.assertIn(f"Diner {n}", desk)
-            self.assertIn(f">T{n:02d}</span>", desk)
-            self.assertEqual(re.findall(r"Diner [1-6]", phone.get(path+"?view=orders").text), [f"Diner {n}"])
-            self.assertEqual(phone.get(guests[n % 6][1]).status_code, 410)
-        self.assertNotIn("Diner ", staff.get("/ops/orders").text)
-        self.assertIn("6 connected", staff.get(prefix+"/ops/floor").text)
-        extra = staff.post(prefix+"/pair/1", data=dict(csrf=csrf), follow_redirects=True)
-        link = links(extra)[0]
-        another = self.app.test_client()
-        self.assertEqual(another.post(link, data=dict(csrf=token(another.get(link)))).location, guests[0][1])
-        self.assertIn("7 connected", staff.get(prefix+"/ops/floor").text)
-        staff.post(prefix+"/exit", data=dict(csrf=csrf))
-        for phone, path in guests:
-            self.assertEqual(phone.get(path).status_code, 410)
-
-    @patch.dict(os.environ, RESTAURANT_PUBLIC_URL="https://saffron-house-2kro.onrender.com")
-    def test_demo_qr_renewal(self):
-        staff, phone = self.client, self.app.test_client()
-        self.login(staff)
-        def links(page):
-            return re.findall(r'readonly value="https://[^/]+(/demo/[^"]+/join/[^"]+)"', page.text)
-        def csrf(page):
-            return re.search(r'name="csrf" value="([^"]+)"', page.text)[1]
-        start = int(time())
-        with patch("app.time", return_value=start) as clock:
-            floor = staff.post("/ops/demo", data=dict(csrf=self.csrf(staff), mode="multi"), follow_redirects=True)
-            route = floor.request.path
-            prefix = route.split("/ops/")[0]
-            first = links(floor)
-            self.assertEqual(floor.text.count('data-qr-seconds="300"'), 6)
-            key = csrf(phone.get(first[0]))
-            menu = phone.post(first[0], data=dict(csrf=key)).location
-            self.assertEqual(phone.get(first[0]).status_code, 410)
-            clock.return_value = start + 299
-            self.assertEqual(links(staff.get(route)), first[1:])
-            clock.return_value = start + 300
-            second = links(staff.get(route))
-            self.assertEqual(len(set(second)), 6)
-            self.assertFalse(set(first) & set(second))
-            self.assertEqual(links(staff.get(route)), second)
-            self.assertEqual(phone.get(first[1]).status_code, 410)
-            self.assertEqual(phone.get(second[1]).status_code, 200)
-            order = dict(csrf=key, visit="1", guests=1, request_id=secrets.token_urlsafe(),
-                         cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Hot", notes="After refresh")]))
-            self.assertEqual(phone.post(menu+"/order", data=order).status_code, 302)
-            clock.return_value = start + 600
-            third = links(staff.get(route))
-            self.assertFalse(set(second) & set(third))
-            self.assertIn("After refresh", staff.get(prefix+"/ops/orders").text)
-            self.assertIn("After refresh", phone.get(menu+"?view=orders").text)
-            staff.post(prefix+"/ops/action/revoke-devices/1", data=dict(csrf=csrf(floor)))
-            clock.return_value = start + 900
-            self.assertEqual(len(links(staff.get(route))), 5)
-            self.assertEqual(phone.get(menu).status_code, 410)
-            staff.post(prefix+"/exit", data=dict(csrf=csrf(floor)))
 
     def test_payment_history_is_bounded_and_pages_keep_item_details(self):
         self.login(self.client)
@@ -631,71 +416,6 @@ class SecurityTests(unittest.TestCase):
         for value in ["", "~", "invalid", "é"]:
             self.assertEqual(self.client.post("/ops/login", data={"csrf": value}).status_code, 400)
         self.assertEqual(self.client.get("/ops/payments").location, "/ops/login")
-
-    def test_location_bounds_and_freshness(self):
-        zone = dict(latitude=10, longitude=20, radius=40)
-        point = dict(latitude=10, longitude=20, accuracy=5, located_at=100000)
-        self.assertTrue(location_matches(zone, point, 100))
-        for change in [dict(latitude=10.001), dict(longitude=20.001),
-                       dict(latitude=10.0003, accuracy=10), dict(latitude="nan"),
-                       dict(longitude="inf"), dict(accuracy=0), dict(accuracy=-4),
-                       dict(accuracy=51), dict(located_at=39000), dict(located_at=120000)]:
-            self.assertFalse(location_matches(zone, {**point, **change}, 100))
-        self.assertFalse(location_matches(zone, {}, 100))
-
-    def test_missing_or_invalid_zone_blocks_existing_access(self):
-        staff, guest = self.app.test_client(), self.client
-        self.login(staff)
-        path = guest.get("/m/1").location
-        check_in(staff, guest, path)
-        code = issue_code(staff)
-        for value in (None, "invalid", "{}", '{"latitude":10,"longitude":20,"radius":999}'):
-            set_zone(self.db, value)
-            self.assertIn("Ordering paused", guest.get(path).text)
-            for action in ("check-in", "order", "redeem"):
-                data = dict(**at_table(), code=code, csrf=self.csrf(guest))
-                response = guest.post(path+"/"+action, data=data)
-                self.assertEqual(response.status_code, 403)
-                self.assertIn("Ordering paused", response.text)
-        trial = staff.get("/ops/location?test=1")
-        self.assertIn("Allowed", trial.text)
-        self.assertEqual(trial.text.count("Blocked"), 2)
-        self.assertIn("Ordering paused", guest.get(path).text)
-
-    def test_location_setup_and_repeat_verification(self):
-        staff, guest = self.app.test_client(), self.client
-        self.login(staff)
-        path = guest.get("/m/1").location
-        check_in(staff, guest, path)
-        self.assertEqual(guest.get("/ops/location").location, "/ops/login")
-        config = dict(csrf=self.csrf(staff), latitude=10, longitude=20, radius=40,
-                      current_password=self.password)
-        for bad in [dict(current_password="incorrect"), dict(radius=999), dict(latitude="NaN")]:
-            failed = staff.post("/ops/location", data={**config, **bad})
-            self.assertEqual(failed.status_code, 422)
-            self.assertIn("Save unconfirmed", failed.text)
-            self.assertIn('id="open-basket"', guest.get(path).text)
-        saved = staff.post("/ops/location", data=config, follow_redirects=True)
-        self.assertIn("Location saved and verified", saved.text)
-        self.assertIn("Location checks active", saved.text)
-        self.assertIn("geolocation=(self)", saved.headers["Permissions-Policy"])
-        menu = guest.get(path)
-        self.assertIn("location.js", menu.text)
-        self.assertIn('id="check-in"', menu.text)
-        self.assertIn("geolocation=(self)", menu.headers["Permissions-Policy"])
-        self.assertIn("geolocation=()", guest.get("/customers").headers["Permissions-Policy"])
-        point = dict(latitude=10, longitude=20, accuracy=5, located_at=int(time()*1000))
-        outside = {**point, "latitude": 10.01}
-        data = dict(csrf=self.csrf(guest), code=issue_code(staff))
-        for pos in [{}, outside]:
-            self.assertEqual(guest.post(path+"/check-in", data={**data, **pos}).status_code, 403)
-        self.assertEqual(guest.post(path+"/check-in", data={**data, **point}).status_code, 302)
-        cart = dict(csrf=self.csrf(guest), visit="seating-0", guests=1, request_id=secrets.token_urlsafe(),
-                    cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Mild")]))
-        for action in ("order", "redeem"):
-            for pos in [{}, outside]:
-                self.assertEqual(guest.post(path+"/"+action, data={**cart, **pos}).status_code, 403)
-        self.assertEqual(guest.post(path+"/order", data={**cart, **point}).status_code, 302)
 
     def test_background_refresh_does_not_extend_staff_session(self):
         with patch("app.time", return_value=100000) as clock:
@@ -810,7 +530,7 @@ class SecurityTests(unittest.TestCase):
         staff = self.app.test_client()
         self.login(staff)
         check_in(staff, self.client, path)
-        data = dict(**at_table(), csrf=self.csrf(self.client), visit="seating-0", guests=1,
+        data = dict(csrf=self.csrf(self.client), visit="seating-0", guests=1,
                     cart=json.dumps([dict(id=1, qty=1, size="Full", spice="Mild")]))
         for _ in range(15):
             data["request_id"] = secrets.token_urlsafe(18)
@@ -841,7 +561,7 @@ class SecurityTests(unittest.TestCase):
         for client, url, allowed in [(guest, second, False), (guest, path, True), (other, path, False)]:
             page = client.get(url)
             self.assertNotIn(code, page.text)
-            result = client.post(url + "/check-in", data=dict(**at_table(), code=code, csrf=self.csrf(client)), follow_redirects=True)
+            result = client.post(url + "/check-in", data=dict(code=code, csrf=self.csrf(client)), follow_redirects=True)
             self.assertEqual('id="open-basket"' in result.text, allowed)
         check_in(staff, other, path)
         for phone in [guest, other]:
@@ -857,12 +577,12 @@ class SecurityTests(unittest.TestCase):
         path = guest.get("/m/1").location
         guest.get(path)
         def enter(value):
-            return guest.post(path+"/check-in", data=dict(**at_table(), code=value, csrf=self.csrf(guest)), follow_redirects=True)
+            return guest.post(path+"/check-in", data=dict(code=value, csrf=self.csrf(guest)), follow_redirects=True)
         with patch("app.time", return_value=100000):
             code = issue_code(staff)
             wrong = "00000000" if code != "00000000" else "11111111"
             for _ in range(8):
-                guest.post(path+"/check-in", data=dict(**at_table(), code=wrong, csrf=self.csrf(guest)))
+                guest.post(path+"/check-in", data=dict(code=wrong, csrf=self.csrf(guest)))
             self.assertIn('id="check-in"', enter(code).text)
             code = issue_code(staff)
         with patch("app.time", return_value=100301):
@@ -880,7 +600,7 @@ class SecurityTests(unittest.TestCase):
         code = issue_code(staff)
         staff.post("/ops/action/close/1", data=dict(csrf=self.csrf(staff)))
         issue_code(staff)
-        guest.post(path+"/check-in", data=dict(**at_table(), csrf=self.csrf(guest), code=code))
+        guest.post(path+"/check-in", data=dict(csrf=self.csrf(guest), code=code))
         self.assertIn('id="check-in"', guest.get(path).text)
         self.assertEqual(guest.post(path+"/order", data=dict(csrf=self.csrf(guest))).status_code, 403)
 
@@ -895,7 +615,7 @@ class SecurityTests(unittest.TestCase):
             phone.get(path)
 
         def claim(phone):
-            phone.post(path + "/check-in", data=dict(**at_table(), code=code, csrf=self.csrf(phone)))
+            phone.post(path + "/check-in", data=dict(code=code, csrf=self.csrf(phone)))
             return 'id="open-basket"' in phone.get(path).text
 
         with ThreadPoolExecutor(2) as pool:
