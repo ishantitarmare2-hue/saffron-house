@@ -1,0 +1,64 @@
+{% macro role_select(selected='waiter') %}
+<label>Role
+  <select name="role" required>
+    {% for role in roles %}<option value="{{ role }}" {% if selected == role %}selected{% endif %}>{{ role|title }}</option>{% endfor %}
+  </select>
+</label>
+{% endmacro %}
+{% macro owner_check() %}
+<label>Confirm with your owner password
+  <input name="password" type="password" autocomplete="current-password" maxlength="256" required>
+</label>
+{% endmacro %}
+<section class="staff-accounts stack">
+  {% if not sender_ready %}
+  <div class="panel setup-alert" role="status">
+    <h2>Staff email setup pending</h2>
+    <p>You can prepare accounts now. Staff cannot sign in until you verify a sending domain with Resend and configure the sender address. Your owner login still works.</p>
+  </div>
+  {% endif %}
+  <div class="access-grid">
+    <form class="panel stack" method="post" autocomplete="off">
+      {{ csrf() }}<input type="hidden" name="action" value="create">
+      <h2>Add staff member</h2>
+      <label>Staff email<input name="email" type="email" required maxlength="254" autocomplete="off"></label>
+      {{ role_select() }}
+      <label>New staff password<input name="new_password" type="password" autocomplete="new-password" required minlength="15" maxlength="256"></label>
+      <small>Use a unique passphrase of at least 15 characters. Give it to the staff member privately. Each account receives its own email code.</small>
+      {{ owner_check() }}
+      <button type="submit" class="button primary">Create account</button>
+    </form>
+    <div class="stack">
+      <section class="panel">
+        <p class="eyebrow">Permissions</p>
+        <h2>Who can do what</h2>
+        <p><b>Owner</b> · All sections, customer exports, Wi-Fi settings and account management.</p>
+        <p><b>Manager</b> · Floor, orders, kitchen, payments, rewards, menu and table cards.</p>
+        <p><b>Waiter</b> · Tables, orders and payments for open visits.</p>
+        <p><b>Chef</b> · Kitchen tickets and preparation status.</p>
+        <small>Everyone can change their own password and sign out.</small>
+      </section>
+      <section class="panel">
+        <h2>Team · {{ staff_list|length }}</h2>
+        <p>Saving changes ends the member’s previous access, including trusted devices.</p>
+        {% for person in staff_list %}
+        <details>
+          <summary>{{ person.email }} <small>{{ person.role|title }} · {{ 'Enabled' if person.enabled else 'Disabled' }}</small></summary>
+          <form method="post" class="stack">
+            {{ csrf() }}
+            <input type="hidden" name="uid" value="{{ person.uid }}">
+            <input type="hidden" name="revision" value="{{ person.revision }}">
+            {{ role_select(person.role) }}
+            <label>Reset password (optional)<input type="password" name="new_password" autocomplete="new-password" minlength="15" maxlength="256" placeholder="Leave blank to keep current password"></label>
+            {{ owner_check() }}
+            <div class="actions">
+              <button class="button primary" name="action" value="update">Save changes</button>
+              <button class="button outline" name="action" value="{{ 'disable' if person.enabled else 'enable' }}">{{ 'Disable' if person.enabled else 'Enable' }} account</button>
+            </div>
+          </form>
+        </details>
+        {% else %}<p>No additional staff accounts yet.</p>{% endfor %}
+      </section>
+    </div>
+  </div>
+</section>

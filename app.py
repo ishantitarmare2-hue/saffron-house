@@ -490,6 +490,10 @@ def create_app(database=None, announce=False):
                 connection.execute("BEGIN IMMEDIATE")
             # Recheck after acquiring the write lock. A password change or
             # remote sign-out may have revoked a queued staff request.
+            if g.get("staff_key"):
+                fresh = account_for(g.account["uid"])
+                if not fresh or fresh["tag"] != g.account["tag"]:
+                    abort(403, "Staff access changed. Sign in again.")
             if g.get("verified_until"):
                 if not known_browser():
                     abort(403, "Staff session ended. Sign in again.")
@@ -545,10 +549,10 @@ def create_app(database=None, announce=False):
         token = session.pop("staff_token", None)
         if token:
             db().execute("DELETE FROM staff_sessions WHERE digest=?", (digest(token),))
-        for field in ("staff", "staff_version", "upgrade_password", "email_verified", "browser_reference"):
+        for field in ("staff", "staff_version", "upgrade_password", "email_verified", "browser_reference", "staff_uid"):
             session.pop(field, None)
 
-    def start_staff_session(conn, upgrade=False):
+    def start_staff_session(conn, account, upgrade=False):
         now = int(time())
         conn.execute("DELETE FROM staff_sessions WHERE expires<=? OR last_seen<=?", (now, now - 1800))
         token = secrets.token_urlsafe(32)
@@ -557,7 +561,7 @@ def create_app(database=None, announce=False):
         identity = member_id()
         session.clear()
         session.update(member=identity, staff=True, staff_token=token, upgrade_password=upgrade,
-                       email_verified=digest(recovery_email()))
+                       staff_uid=account["uid"], email_verified=account["tag"])
         csrf_token()
 
     current_menu = catalog.install(app, MENU, MENU_SECTIONS, STATIONS, REWARDS, all_rows, write)
@@ -602,21 +606,29 @@ def create_app(database=None, announce=False):
             if trusted:
                 g.staff_key = browser_key()
                 g.verified_until = trusted["expires"]
-                return
-            active = key and one("""SELECT last_seen FROM staff_sessions
-                                    WHERE digest=? AND expires>? AND last_seen>?""",
-                                 (key, now, now - 1800))
-            if not active or session.get("email_verified") != digest(recovery_email()):
-                end_staff_session()
-                return redirect(url_for("login"))
-            g.staff_key = key
-            g.verified_until = 0
-            background = request.method == "GET" and (
-                request.headers.get("X-Saffron-Poll") == "1" or request.headers.get("Sec-Fetch-Dest") in ("empty", "image"))
-            if not background and now - active["last_seen"] >= 60:
-                db().execute("UPDATE staff_sessions SET last_seen=? WHERE digest=?", (now, key))
-            if session.get("upgrade_password") and request.endpoint not in ("change_password", "logout"):
-                return redirect(url_for("change_password"))
+                g.account = trusted["account"]
+            else:
+                active = key and one("""SELECT last_seen FROM staff_sessions
+                                        WHERE digest=? AND expires>? AND last_seen>?""",
+                                     (key, now, now - 1800))
+                account = active and account_for(session.get("staff_uid"))
+                if not account or session.get("email_verified") != account["tag"]:
+                    end_staff_session()
+                    return redirect(url_for("login"))
+                g.account = account
+                g.staff_key = key
+                g.verified_until = 0
+                background = request.method == "GET" and (
+                    request.headers.get("X-Saffron-Poll") == "1" or request.headers.get("Sec-Fetch-Dest") in ("empty", "image"))
+                if not background and now - active["last_seen"] >= 60:
+                    db().execute("UPDATE staff_sessions SET last_seen=? WHERE digest=?", (now, key))
+                if session.get("upgrade_password") and request.endpoint not in ("change_password", "logout"):
+                    return redirect(url_for("change_password"))
+            g.role = g.account["role"]
+            g.staff_pages = staff_security.PAGES[g.role]
+            g.landing = landing(g.account)
+            if not staff_security.allowed(g.role, request.endpoint, request.path, request.view_args or {}):
+                return render_template("access_message.html", back=g.landing), 403
 
     @app.after_request
     def headers(response):
@@ -771,19 +783,55 @@ def create_app(database=None, announce=False):
             flash("Choose one of the listed tables.")
         return render_template("customers.html", tables=all_rows("SELECT id FROM tables ORDER BY id"))
 
+    def sender_ready():
+        sender = os.getenv("STAFF_MAIL_FROM", "").strip().lower()
+        address = sender.rsplit("<", 1)[-1].rstrip(">")
+        return test_mail or (staff_security.valid_email(address) and not address.endswith("@resend.dev"))
+
+    def account_for(uid):
+        if not uid or not recovery_email():
+            return None
+        if uid == "owner":
+            email, role, revision = recovery_email(), "owner", "owner"
+        else:
+            if not sender_ready():
+                return None
+            row = one("SELECT email,role,revision FROM staff_accounts WHERE uid=? AND enabled=1", (uid,))
+            if not row or row["email"] == recovery_email():
+                return None
+            email, role, revision = row["email"], row["role"], row["revision"]
+        # New binding rejects all pre-account sessions, trusted cookies and pending OTPs.
+        tag = digest(dumps(["staff-v3", uid, email, role, revision, recovery_email()]))
+        return dict(uid=uid, email=email, role=role, tag=tag)
+
+    def password_record(uid):
+        if uid == "owner":
+            return one("SELECT value FROM settings WHERE key='password'")
+        return one("SELECT password_hash AS value FROM staff_accounts WHERE uid=? AND enabled=1", (uid,))
+
     def check_staff_password():
+        email = request.form.get("email", "").strip().lower() if request.endpoint == "login" else g.account["email"]
+        email = email or recovery_email()
         with write() as conn:
+            if request.endpoint == "login":
+                staff_security.reserve(conn, int(time()), url_for("login"), {
+                    "signin:" + staff_security.client_address(shared): [(30, 60), (120, 900)]
+                })
             event = staff_security.reserve(conn, int(time()), url_for("login"), {
-                "password:account:owner": [(6, 60), (20, 900)],
+                "password:account:" + email: [(6, 60), (20, 900)],
                 "password:client:" + staff_security.client_address(shared): [(12, 60), (40, 900)],
+                "password:total": [(100, 60), (600, 900)],
             })
-            record = one("SELECT value FROM settings WHERE key='password'")
+            user = one("SELECT uid FROM staff_accounts WHERE email=? AND enabled=1", (email,)) if email != recovery_email() else None
+            uid = "owner" if email == recovery_email() else user["uid"] if user else None
+            record = password_record(uid) if uid else None
+            candidate = record or password_record("owner")
         password = request.form.get("current_password" if request.endpoint == "change_password" else "password", "")
         with hash_slots:
-            valid = record and check_password_hash(record["value"], password)
-        if valid:
+            valid = candidate and check_password_hash(candidate["value"], password)
+        if valid and record:
             db().execute("DELETE FROM access_events WHERE event=?", (event,))
-            return record
+            return dict(uid=uid, value=record["value"])
         return None
 
     # Old OTP-only cookies must never become passwordless credentials.
@@ -795,44 +843,58 @@ def create_app(database=None, announce=False):
     def browser_key():
         return digest(request.cookies.get(browser_cookie, ""))
 
-    def trusted_recipient():
-        return digest("staff-access-v2:" + recovery_email())
-
     def known_browser():
-        if not request.cookies.get(browser_cookie) or not recovery_email():
+        uid, sep, _ = request.cookies.get(browser_cookie, "").partition(".")
+        account = sep and account_for(uid)
+        if not account:
             return None
-        return one("""SELECT expires FROM staff_browsers
-                      WHERE digest=? AND recipient_hash=? AND expires>?""",
-                   (browser_key(), trusted_recipient(), int(time())))
+        row = one("""SELECT expires FROM staff_browsers
+                     WHERE digest=? AND recipient_hash=? AND expires>?""",
+                  (browser_key(), account["tag"], int(time())))
+        if row:
+            return dict(account=account, expires=row["expires"])
+
+    def landing(account):
+        return "/ops/kitchen" if account["role"] == "chef" else "/ops/floor"
+
+    @app.get("/ops", strict_slashes=False)
+    def workspace():
+        return redirect(g.landing)
 
     @app.route("/ops/login", methods=["GET", "POST"])
     def login():
-        if known_browser():
-            return redirect(url_for("floor"))
+        trusted = known_browser()
+        if trusted:
+            return redirect(landing(trusted["account"]))
         if request.method == "POST":
             record = check_staff_password()
             if record:
                 return issue_login_code(record)
-            flash("That password did not match.")
+            flash("That password did not match. Check your account email too.")
         return render_template("login.html")
 
     def verifier(challenge, code):
         return hmac.new(app.secret_key.encode(), f"staff-otp:{challenge}:{code}".encode(), sha256).hexdigest()
 
     def pending_code(now):
+        account = account_for(session.get("pending_uid"))
+        if not account:
+            return None
         key = digest(session.get("pending_login", ""))
         return one("""SELECT * FROM staff_login_codes WHERE challenge=? AND issued>?
                       AND attempts<5 AND verifier<>'' AND recipient_hash=?""",
-                   (key, now - 300, digest(recovery_email())))
+                   (key, now - 300, account["tag"]))
 
     def issue_login_code(record=None):
-        address = recovery_email()
-        if not address or (not test_mail and not os.getenv("RESEND_API_KEY")):
+        uid = record["uid"] if record else session.get("pending_uid")
+        account = account_for(uid)
+        if not account or (not test_mail and not os.getenv("RESEND_API_KEY")):
             return render_template("login.html", error="Staff email is not configured. Contact the owner."), 503
+        address = account["email"]
         challenge = secrets.token_urlsafe(32)
         with write() as conn:
             now = int(time())
-            previous = pending_code(now)
+            previous = pending_code(now) if uid == session.get("pending_uid") else None
             if previous and now - previous["issued"] < 60:
                 flash("Wait one minute between code requests.")
                 return redirect(url_for("verify_login"))
@@ -841,19 +903,21 @@ def create_app(database=None, announce=False):
                     return redirect(url_for("login"))
                 upgrade = previous["upgrade"]
             else:
-                if not one("SELECT 1 FROM settings WHERE key='password' AND value=?", (record["value"],)):
+                fresh = account_for(uid)
+                latest = password_record(uid)
+                if not fresh or fresh["tag"] != account["tag"] or not latest or latest["value"] != record["value"]:
                     return redirect(url_for("login"))
                 upgrade = int(not strong_password(request.form["password"]))
-            # Retain consumed reservations for the shared email delivery limit.
+            # Retain consumed reservations for the per-account email limit.
             conn.execute("DELETE FROM staff_login_codes WHERE issued<=?", (now - 900,))
-            if one("SELECT COUNT(*) AS n FROM staff_login_codes")["n"] >= 8:
+            if one("SELECT COUNT(*) AS n FROM staff_login_codes WHERE recipient_hash=?", (account["tag"],))["n"] >= 8:
                 flash("Email limit reached. Try again later.")
                 return redirect(url_for("verify_login" if previous else "login"))
             if previous:
                 conn.execute("UPDATE staff_login_codes SET verifier='' WHERE challenge=?", (previous["challenge"],))
             code = f"{secrets.randbelow(1000000):06d}"
             conn.execute("INSERT INTO staff_login_codes VALUES(?,?,?,?,?,?)",
-                         (digest(challenge), verifier(challenge, code), now, 0, upgrade, digest(address)))
+                         (digest(challenge), verifier(challenge, code), now, 0, upgrade, account["tag"]))
         # Do not hold a database write lock during the network request.
         close_db(None)
         session.pop("pending_login", None)
@@ -867,7 +931,7 @@ def create_app(database=None, announce=False):
             app.logger.error("Staff sign-in email delivery failed.")
             db().execute("UPDATE staff_login_codes SET verifier='' WHERE challenge=?", (digest(challenge),))
             return render_template("login.html", error="Could not send the sign-in code. Try again later."), 503
-        session.update(pending_login=challenge, csrf=secrets.token_urlsafe(24))
+        session.update(pending_login=challenge, pending_uid=uid, csrf=secrets.token_urlsafe(24))
         return redirect(url_for("verify_login"))
 
     @app.route("/ops/verify", methods=["GET", "POST"])
@@ -891,12 +955,13 @@ def create_app(database=None, announce=False):
                         now = int(time())
                         conn.execute("DELETE FROM staff_browsers WHERE expires<=? OR digest=?",
                                      (now, browser_key()))
+                        account = account_for(session["pending_uid"])
                         end_staff_session()
                         if row["upgrade"] or request.form.get("trust") != "day" or request.form.get("shared") == "yes":
-                            start_staff_session(conn, bool(row["upgrade"]))
+                            start_staff_session(conn, account, bool(row["upgrade"]))
                             if row["upgrade"]:
                                 flash("Choose a stronger staff password before opening the workspace.")
-                            response = redirect(url_for("change_password" if row["upgrade"] else "floor"))
+                            response = redirect(url_for("change_password") if row["upgrade"] else landing(account))
                             response.delete_cookie(browser_cookie, **cookie_options)
                         else:
                             # Keep staff access out of the guest session and limit it to /ops.
@@ -904,10 +969,10 @@ def create_app(database=None, announce=False):
                             session.clear()
                             session["member"] = identity
                             csrf_token()
-                            token = secrets.token_urlsafe(32)
+                            token = account["uid"] + "." + secrets.token_urlsafe(32)
                             conn.execute("INSERT INTO staff_browsers VALUES(?,?,?)",
-                                         (digest(token), trusted_recipient(), now + browser_lifetime))
-                            response = redirect(url_for("floor"))
+                                         (digest(token), account["tag"], now + browser_lifetime))
+                            response = redirect(landing(account))
                             response.set_cookie(browser_cookie, token, max_age=browser_lifetime, **cookie_options)
                         response.delete_cookie("staff_browser", **cookie_options)
                         return response
@@ -991,6 +1056,57 @@ def create_app(database=None, announce=False):
             return redirect(url_for("login"))
         return render_template("recovery.html", reset=True)
 
+    @app.route("/ops/accounts", methods=["GET", "POST"])
+    def accounts():
+        if request.method == "GET":
+            rows = all_rows("SELECT uid,email,role,enabled,revision FROM staff_accounts ORDER BY email")
+            return render_template("ops.html", tab="accounts", staff_list=rows,
+                                   roles=staff_security.ROLES, sender_ready=sender_ready())
+        form = request.form
+        action, role = form.get("action"), form.get("role")
+        email = form.get("email", "").strip().lower()
+        password = form.get("new_password", "")
+        back = url_for("accounts")
+        if action not in {"create", "update", "disable", "enable"}:
+            abort(400)
+        if action in {"create", "update"} and role not in staff_security.ROLES:
+            abort(400)
+        if action == "create" and (not staff_security.valid_email(email) or email == recovery_email()):
+            flash("Use a valid staff email different from the owner’s address.")
+            return redirect(back)
+        if (action == "create" or password) and not strong_password(password):
+            flash("Use a unique staff passphrase of 15–256 characters.")
+            return redirect(back)
+        owner = check_staff_password()
+        if not owner or owner["uid"] != "owner":
+            flash("Owner password did not match. No changes made.")
+            return redirect(back)
+        if password and password == form.get("password"):
+            flash("Choose a staff password different from the owner password.")
+            return redirect(back)
+        hashed = generate_password_hash(password) if password else None
+        revision = secrets.token_hex(16)
+        with write() as conn:
+            if password_record("owner")["value"] != owner["value"]:
+                abort(403)
+            if action == "create":
+                result = conn.execute("""INSERT INTO staff_accounts(uid,email,password_hash,role,enabled,revision)
+                    VALUES(?,?,?,?,1,?) ON CONFLICT(email) DO NOTHING""",
+                    (secrets.token_hex(16), email, hashed, role, revision))
+                flash("Staff account created." if result.rowcount else "That email already has a staff account.")
+            else:
+                uid = form.get("uid", "")
+                previous = form.get("revision", "")
+                if action == "update":
+                    result = conn.execute("""UPDATE staff_accounts SET role=?, password_hash=COALESCE(?,password_hash),
+                        revision=? WHERE uid=? AND revision=?""", (role, hashed, revision, uid, previous))
+                else:
+                    result = conn.execute("UPDATE staff_accounts SET enabled=?, revision=? WHERE uid=? AND revision=?",
+                                          (int(action == "enable"), revision, uid, previous))
+                flash("Account updated. Previous access ended." if result.rowcount else
+                      "Account changed on another device. Review the current settings.")
+        return redirect(back)
+
     @app.route("/ops/password", methods=["GET", "POST"])
     def change_password():
         if request.method == "POST":
@@ -1008,20 +1124,33 @@ def create_app(database=None, announce=False):
             else:
                 password_hash = generate_password_hash(new)
                 with write() as conn:
+                    if g.role != "owner":
+                        updated = conn.execute("""UPDATE staff_accounts SET password_hash=?, revision=?
+                            WHERE uid=? AND password_hash=? AND enabled=1""",
+                            (password_hash, secrets.token_hex(16), g.account["uid"], record["value"]))
+                        if not updated.rowcount:
+                            abort(403)
+                        start_staff_session(conn, account_for(g.account["uid"]))
+                        response = redirect(g.landing)
+                        response.delete_cookie(browser_cookie, **cookie_options)
+                        flash("Password changed. Your previous sessions have ended.")
+                        return response
                     updated = conn.execute("UPDATE settings SET value=? WHERE key='password' AND value=?",
                                            (password_hash, record["value"]))
                     if not updated.rowcount:
                         flash("The password changed during this update. Sign in again.")
                         return redirect(url_for("login"))
                     invalidate_staff_access(conn)
-                    start_staff_session(conn)
+                    start_staff_session(conn, g.account)
                 flash("Staff password changed. Other staff devices must sign in again.")
                 return redirect(url_for("floor"))
         stamp = int(time())
+        if g.role != "owner":
+            return render_template("ops.html", tab="password")
         others = one("""SELECT
                         (SELECT COUNT(*) FROM staff_sessions WHERE digest<>? AND expires>? AND last_seen>?) +
-                        (SELECT COUNT(*) FROM staff_browsers WHERE digest<>? AND recipient_hash=? AND expires>?) AS n""",
-                     (g.staff_key, stamp, stamp - 1800, browser_key(), trusted_recipient(), stamp))["n"]
+                        (SELECT COUNT(*) FROM staff_browsers WHERE digest<>? AND expires>?) AS n""",
+                     (g.staff_key, stamp, stamp - 1800, browser_key(), stamp))["n"]
         return render_template("ops.html", tab="password", other_sessions=others)
 
     @app.post("/ops/sign-out-others")
@@ -1620,9 +1749,9 @@ def create_app(database=None, announce=False):
         page = max(1, min(request.args.get("page", 1, type=int), 1000000))
         size = 30
         payments = all_rows("""SELECT p.*, v.table_id, v.split, v.closed FROM payments p
-            JOIN visits v ON v.id=p.visit_id
+            JOIN visits v ON v.id=p.visit_id WHERE (?=1 OR v.closed IS NULL)
             ORDER BY (p.confirmed IS NULL AND v.closed IS NULL) DESC, p.id DESC
-            LIMIT ? OFFSET ?""", (size + 1, (page - 1) * size))
+            LIMIT ? OFFSET ?""", (int(g.role != "waiter"), size + 1, (page - 1) * size))
         more = len(payments) > size
         payments = payments[:size]
         bill_items = {}
@@ -1641,7 +1770,7 @@ def create_app(database=None, announce=False):
         payment = one("""SELECT p.*, v.table_id, v.split, COALESCE(t.percent, 0) AS tip_percent
             FROM payments p JOIN visits v ON v.id=p.visit_id
             LEFT JOIN tips t ON t.visit_id=v.id
-            WHERE p.id=? AND p.confirmed IS NOT NULL""", (payment_id,))
+            WHERE p.id=? AND p.confirmed IS NOT NULL AND (?=1 OR v.closed IS NULL)""", (payment_id, int(g.role != "waiter")))
         if payment is None:
             abort(404)
         items = all_rows("""SELECT i.* FROM items i JOIN orders o ON o.id=i.order_id
@@ -1659,8 +1788,8 @@ def create_app(database=None, announce=False):
         tab = request.path.rsplit("/", 1)[-1]
         if tab in ("orders", "kitchen"):
             active = " AND o.status IN ('Cooking','Ready')" if tab == "kitchen" else ""
-            orders = [dict(row) for row in all_rows("""SELECT o.*, v.table_id FROM orders o
-                JOIN visits v ON v.id=o.visit_id WHERE v.closed IS NULL""" + active + " ORDER BY o.id DESC")]
+            orders = [dict(row) for row in all_rows("""SELECT o.*, v.table_id, COALESCE(om.redeemed,0) AS redeemed FROM orders o
+                LEFT JOIN order_members om ON om.order_id=o.id JOIN visits v ON v.id=o.visit_id WHERE v.closed IS NULL""" + active + " ORDER BY o.id DESC")]
             attach_details(orders, kitchen=tab == "kitchen")
             return render_template("ops.html", tab=tab, orders=orders, dish_photos=current_menu().photos)
         stamp = int(time())
@@ -1712,6 +1841,8 @@ def create_app(database=None, announce=False):
                     WHERE o.id=?""", (identifier,))
                 if order is None or (reward_action and not order["redeemed"]):
                     abort(404)
+                if g.role == "waiter" and order["redeemed"] and action in ("send", "decline"):
+                    return render_template("access_message.html", back=g.landing), 403
                 status = order["status"]
                 if reward_action and (order["closed"] is not None or status != "New"):
                     flash(f"Reward #{identifier} is no longer awaiting approval. No changes made.")
@@ -1758,7 +1889,7 @@ def create_app(database=None, announce=False):
                 stamp = int(time())
                 staff_security.reserve(conn, stamp, url_for("floor"), {
                     "issue:table:" + str(identifier): [(12, 60), (60, 900)],
-                    "issue:staff:" + g.staff_key: [(60, 60), (240, 900)],
+                    "issue:staff:" + g.account["uid"]: [(60, 60), (240, 900)],
                 })
                 visit = visit_for(table, create=True)
                 conn.execute("DELETE FROM table_codes WHERE expires<=? OR failures>=8", (stamp,))

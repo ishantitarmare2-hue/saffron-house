@@ -3,11 +3,17 @@ import hashlib
 import hmac
 import ipaddress
 import secrets
+import re
 
 from flask import abort, current_app, make_response, render_template, request
 
 
 SCHEMA = """
+CREATE TABLE IF NOT EXISTS staff_accounts (
+    uid TEXT PRIMARY KEY, email TEXT NOT NULL UNIQUE, password_hash TEXT NOT NULL,
+    role TEXT NOT NULL CHECK(role IN ('manager','waiter','chef')),
+    enabled INTEGER NOT NULL CHECK(enabled IN (0,1)), revision TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS access_events (
     event TEXT NOT NULL, bucket TEXT NOT NULL, stamp BIGINT NOT NULL,
     PRIMARY KEY(event, bucket)
@@ -15,6 +21,46 @@ CREATE TABLE IF NOT EXISTS access_events (
 CREATE INDEX IF NOT EXISTS access_recent ON access_events(bucket, stamp);
 CREATE INDEX IF NOT EXISTS access_expiry ON access_events(stamp);
 """
+
+
+ROLES = ("manager", "waiter", "chef")
+SERVICE = {"floor", "orders", "payments"}
+PAGES = {
+    "owner": SERVICE | {"menu", "kitchen", "rewards", "customers", "tables", "accounts", "password"},
+    "manager": SERVICE | {"menu", "kitchen", "rewards", "tables", "password"},
+    "waiter": SERVICE | {"password"},
+    "chef": {"kitchen", "password"},
+}
+ENDPOINTS = {
+    "manage_menu":"menu", "save_menu":"menu", "payment_desk":"payments", "receipt":"payments",
+    "customer_desk":"customers", "customer_export":"customers", "reward_desk":"rewards",
+    "table_qr":"tables", "guest_wifi_qr":"tables", "change_password":"password", "accounts":"accounts",
+}
+ACTIONS = {
+    "send":"orders", "serve":"orders", "decline":"orders", "ticket":"kitchen",
+    "table-code":"floor", "revoke-devices":"floor", "close":"floor", "assign":"floor",
+    "arrive":"floor", "confirm":"payments", "reward-approve":"rewards", "reward-reject":"rewards",
+}
+
+
+def allowed(role, endpoint, path, args):
+    if role not in PAGES:
+        return False
+    if endpoint in {"logout", "workspace"}:
+        return True
+    if endpoint in {"sign_out_others", "save_guest_wifi"}:
+        return role == "owner"
+    page = ENDPOINTS.get(endpoint)
+    if endpoint == "floor":
+        page = path.rsplit("/", 1)[-1]
+    if endpoint == "staff_action":
+        page = ACTIONS.get(args.get("action"))
+    return page in PAGES[role]
+
+
+def valid_email(email):
+    return (len(email) <= 254 and email.isascii() and
+            bool(re.fullmatch(r"[a-z0-9._%+\-]{1,64}@[a-z0-9.\-]+\.[a-z]{2,63}", email)))
 
 
 def client_address(vercel):

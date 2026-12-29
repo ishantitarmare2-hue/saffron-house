@@ -54,7 +54,12 @@ Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel
 | **Rewards** | Search by rewards ID or quiz nickname, filter by table and visit, review points and decide pending redemptions. |
 | **[Menu management](https://saffron-house-ishant.vercel.app/ops/menu)** | Add dishes, edit descriptions, sections, allergens, prices and kitchen stations, or mark dishes sold out. Upload JPEG, PNG and WebP photos from a browser or the Android photo picker in v1.13 and later. Delete removes a dish from ordering. Restore it from the Deleted filter, then select Make available. Existing order prices stay unchanged. |
 | **Table QR codes** | Print all six cards or reprint one. Each card includes a table number, menu QR and short link. Configure guest Wi-Fi to add a join QR and manual connection details. |
-| **Account** | Change the staff password, sign out or request an email reset when recovery is configured. |
+| **Staff accounts** | The owner creates, changes and disables individual staff logins. Saving a role or password change revokes that account’s prior access. |
+| **Account** | Change your password or sign out. The owner can use email recovery and end all other sessions. Staff can ask the owner for a reset. |
+
+The owner can leave the sign-in email blank. Managers can manage service, the kitchen, menu, payments, rewards and table cards. Waiters can manage tables, regular orders and active visit payments. Chefs can update kitchen tickets. Only the owner can access customer exports, accounts and Wi-Fi settings. All access checks run on the server.
+
+The first upgrade to individual accounts requires everyone to sign in again. Staff email codes require a verified Resend domain in `STAFF_MAIL_FROM`. The default test sender only supports the owner. Share new passwords privately. Avoid using trusted sign-in on shared terminals.
 
 <details>
 <summary><strong>See the order desk and kitchen display</strong></summary>
@@ -137,11 +142,13 @@ For phone testing on a trusted local network, run `python app.py` and open **Tab
 
 ### Tests and maintenance
 
-Run `python -m unittest -v test_rewards` to check game awards, redemptions, payment restrictions, staff reporting and duplicate or simultaneous decisions. Tests use temporary databases.
+Run `python -m unittest discover -v` to check game awards, redemptions, payment restrictions, staff reporting and duplicate or simultaneous decisions. Tests use temporary databases.
 
 To reset a local staff password, stop the server, run `python -m flask --app app reset-password` and restart the server.
 
 ## Deployment
+
+**Account storage.** Apply [staff_security.SCHEMA](staff_security.py) before the first serverless deployment with individual accounts. Grant SELECT, INSERT and UPDATE on `staff_accounts` and SELECT, INSERT and DELETE on `access_events` to each environment’s application role. Keep database backups private. Expired request counters are pruned as new attempts arrive.
 
 **Menu storage for v1.13.** Apply the two additive tables in [catalog.SCHEMA](catalog.py) as the database owner before deploying to an existing serverless environment. Grant the application role SELECT, INSERT and UPDATE on `menu_changes` and SELECT and INSERT on `menu_photos`. Include both in backups. Photos are re-encoded as WebP and served publicly by hash. Replacing a photo or hiding a dish retains the old image in storage.
 

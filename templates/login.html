@@ -14,7 +14,7 @@
   {{ alerts() }}
   {% if error %}<p class="notice" role="alert">{{ error }}</p>{% endif %}
   {% if verify %}
-  <p class="login-subtitle">Step 2 of 2 · Enter the six-digit code sent to the restaurant owner’s email. It expires in 5 minutes.</p>
+  <p class="login-subtitle">Step 2 of 2 · Enter the six-digit code sent to your account email. It expires in 5 minutes.</p>
   <form method="post" class="stack">
     {{ csrf() }}
     <label>Email verification code
@@ -32,17 +32,21 @@
     <a class="text-link" href="{{ url_for('login') }}">Back to sign-in</a>
   </form>
   {% else %}
-  <p class="login-subtitle">Step 1 of 2 · Enter the staff password to receive an email code. After verification, choose whether to stay signed in on this device.</p>
+  <p class="login-subtitle">Step 1 of 2 · Staff enter their account email and password. The owner can leave email blank.</p>
   <form method="post" class="stack">
     {{ csrf() }}
+    <label>Account email <small>Optional for owner</small>
+      <input type="email" name="email" maxlength="254" autocomplete="username" placeholder="Staff email">
+    </label>
     <label>Staff password
       <div class="input-with-action">
-        <input type="password" name="password" required autocomplete="current-password" placeholder="Enter staff password" autofocus>
+        <input type="password" name="password" required autocomplete="current-password" placeholder="Enter staff password">
         <button type="button" class="input-action" data-toggle-password aria-label="Show password">{{ icon('eye') }}</button>
       </div>
     </label>
     <button class="button primary wide">Send email code {{ icon('arrow-right') }}</button>
-    <a class="text-link" href="{{ url_for('forgot_password') }}">Forgot password?</a>
+    <a class="text-link" href="{{ url_for('forgot_password') }}">Forgot owner password?</a>
+    <small>Staff can ask the owner to reset their password.</small>
   </form>
   {% endif %}
   <div class="login-footer">

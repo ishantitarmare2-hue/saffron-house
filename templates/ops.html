@@ -3,11 +3,11 @@
 {% block title %}{{ tab|title }} · Saffron House Operations{% endblock %}
 {% block body_class %}ops-page{% endblock %}
 {% block content %}
-{% set section_title = {'menu':'Menu management','customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
+{% set section_title = {'accounts':'Staff accounts','menu':'Menu management','customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
 <div class="ops-shell">
   <aside class="sidebar">
     <div class="sidebar-brand-card">
-      <a class="brand" href="/ops/floor">
+      <a class="brand" href="{{ g.landing }}">
         <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
         <span class="house-name">Saffron <em>House</em><small>{{ section_title }}</small></span>
       </a>
@@ -17,7 +17,7 @@
 
     <nav id="staff-nav" aria-label="Staff navigation">
       <p class="sidebar-section-label">Workspace</p>
-      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('menu','Menu management','menu'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('password','Change password','lock')] %}
+      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('menu','Menu management','menu'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('accounts','Staff accounts','users'),('password','Change password','lock')] if key in g.staff_pages %}
       <a href="/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
         <span class="sidebar-icon-well">{{ icon(ico, 'icon sidebar-icon') }}</span>
         <span>{{ label }}</span>
@@ -33,7 +33,7 @@
     </nav>
 
     <div class="sidebar-footer" id="staff-account">
-      <span class="sidebar-session-note">Staff session active</span>
+      <span class="sidebar-session-note">{{ g.role|title }} · Signed in</span>
       <form action="{{ url_for('logout') }}" method="post" class="logout">
         {{ csrf() }}
         <button class="button sidebar-logout-btn wide">{{ icon('logout') }}<span>Sign out</span></button>
@@ -59,7 +59,7 @@
       </div>
       <div class="ops-heading-actions">
         <a class="button primary" href="{{ url_for('customers') }}">{{ icon('menu') }}<span>Customer ordering</span></a>
-        {% if tab not in ('tables','password','customers','menu') %}
+        {% if tab not in ('tables','password','customers','menu','accounts') %}
         <span class="live-label"><i aria-hidden="true"></i> Live updates</span>
         {% elif guest_origin %}
         <button type="button" class="button outline" data-print>{{ icon('print') }}<span>Print cards</span></button>
@@ -69,12 +69,14 @@
 
     {{ alerts() }}
 
-    {% if tab == 'menu' %}
+    {% if tab == 'accounts' %}
+    {% include 'accounts.html' %}
+    {% elif tab == 'menu' %}
     {% include 'manage_menu.html' %}
     {% elif tab == 'password' %}
     <section class="panel password-panel">
       <h2>Staff sign-in</h2>
-      <p>Use a unique passphrase of 15–256 characters. Other staff devices will need to sign in again.</p>
+      <p>Use a unique passphrase of 15–256 characters. {{ "All staff" if g.role == "owner" else "Your other devices" }} will need to sign in again.</p>
       <form method="post" class="stack">
         {{ csrf() }}
         {% for field, label in [('current_password','Current password'), ('new_password','New password'), ('confirm_password','Confirm new password')] %}
@@ -89,11 +91,11 @@
         {% endfor %}
         <div class="actions">
           <button class="button primary">Save password</button>
-          <a class="button outline" href="/ops/floor">Cancel</a>
+          <a class="button outline" href="{{ g.landing }}">Cancel</a>
         </div>
       </form>
     </section>
-    {% if not session.get('upgrade_password') %}
+    {% if g.role == 'owner' and not session.get('upgrade_password') %}
     <section class="panel password-panel stack">
       <p class="eyebrow">Account security</p>
       <h2>Other staff sessions · {{ other_sessions }}</h2>
@@ -116,10 +118,12 @@
           <div class="metric-head"><p class="eyebrow">Orders today</p><span class="metric-icon">{{ icon('order-desk') }}</span></div>
           <strong>{{ count }}</strong>
         </article>
+        {% if g.role != 'waiter' %}
         <article class="panel metric-card">
           <div class="metric-head"><p class="eyebrow">Sales today</p><span class="metric-icon">{{ icon('payments') }}</span></div>
           <strong>{{ sales|money }}</strong>
         </article>
+        {% endif %}
         <article class="panel metric-card">
           <div class="metric-head"><p class="eyebrow">Open service calls</p><span class="metric-icon">{{ icon('service') }}</span></div>
           <strong>{{ calls|rejectattr('arrived')|list|length }}</strong>
@@ -206,6 +210,7 @@
         </div>
       </div>
 
+      {% if g.role != 'waiter' %}
       <section class="panel">
         <h2>Recent guest reviews</h2>
         {% if not reviews %}<p class="empty-inline">No reviews yet.</p>{% endif %}
@@ -221,6 +226,7 @@
           {% endfor %}
         </div>
       </section>
+      {% endif %}
     </div>
 
     {% elif tab == 'rewards' %}
@@ -364,7 +370,9 @@
             {% for item in order['items'] %}{{ ordered_item(item, dish_photos, show_unit=true) }}{% endfor %}
           </div>
           <div class="line total"><strong>Total</strong><strong>{{ order.total|money }}</strong></div>
-          {% if status=='New' %}
+          {% if status=='New' and order.redeemed and g.role == 'waiter' %}
+          <small>Waiting for manager approval</small>
+          {% elif status=='New' %}
           <div class="actions">
             {{ staff_action('send',order.id,'Send to kitchen','button primary compact') }}
             {{ staff_action('decline',order.id,'Decline','button outline compact') }}
@@ -408,6 +416,7 @@
     </div>
 
     {% else %}
+    {% if g.role == 'owner' %}
     <details class="panel wifi-setup" id="guest-wifi" {% if not wifi %}open{% endif %}>
       <summary>{{ 'Change guest Wi-Fi' if wifi else 'Set up guest Wi-Fi for table cards' }}</summary>
       <form class="stack" method="post" action="{{ url_for('save_guest_wifi') }}">
@@ -418,6 +427,7 @@
         <button class="button primary">Save guest Wi-Fi</button>
       </form>
     </details>
+    {% endif %}
     {% if guest_origin %}
     <p class="muted qr-intro">Guest menu address: <strong>{{ guest_origin }}</strong>. Print these table cards and place one at each dining table. Scan with a guest phone on the same network before service.</p>
     <div class="qr-grid">
