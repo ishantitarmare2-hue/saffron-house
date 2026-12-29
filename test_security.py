@@ -30,7 +30,7 @@ def mock_inbox(case):
 def verify(client, code):
     with client.session_transaction() as session:
         csrf = session["csrf"]
-    return client.post("/ops/verify", data=dict(csrf=csrf, code=code))
+    return client.post("/ops/verify", data=dict(csrf=csrf, code=code, trust="day"))
 
 
 def issue_code(staff, table=1):
@@ -133,34 +133,42 @@ class SecurityTests(unittest.TestCase):
         c.set_cookie("session", previous)
         self.assertEqual(verify(c, code).location, "/ops/login")
 
-    def test_email_trust_fixed_deadline_and_password_required(self):
+    def test_private_browser_reopens_until_fixed_deadline(self):
         c = self.client
         with patch("app.time", return_value=100000) as clock:
             self.login(c)
-            cookie = c.get_cookie("staff_browser", path="/ops")
+            cookie = c.get_cookie("staff_access", path="/ops")
             self.assertTrue(cookie.http_only)
             self.assertEqual(cookie.max_age, 86400)
-            c.post("/ops/logout", data=dict(csrf=self.csrf(c)))
-            page = c.get("/ops/login").text
-            self.assertIn("Forget this browser", page)
-            self.assertIn("24h 00m 00s", page)
-            self.assertNotIn("verification-time.js", self.app.test_client().get("/ops/login").text)
+            self.assertEqual(cookie.same_site, "Lax")
+            self.assertIn("24h 00m 00s", c.get("/ops/floor").text)
+            self.assertNotIn('type="password"', c.get("/").text)
+            self.assertEqual(c.get("/ops/login").location, "/ops/floor")
+            c.get("/customers")
+            c.delete_cookie("session")
             clock.return_value += 3661
-            self.assertIn("22h 58m 59s", c.get("/ops/login").text)
-            self.assertEqual(self.begin_login(c, "wrong").status_code, 200)
-            self.assertEqual(c.get("/ops/orders").location, "/ops/login")
-            clock.return_value += 86399 - 3661
-            self.assertIn("00h 00m 01s", c.get("/ops/login").text)
-            self.assertEqual(self.begin_login(c).location, "/ops/floor")
+            self.assertIn("22h 58m 59s", c.get("/ops/orders").text)
+            clock.return_value = 186399
+            self.assertIn("00h 00m 01s", c.get("/ops/floor").text)
+            self.assertEqual(c.get_cookie("staff_access", path="/ops").value, cookie.value)
             self.assertEqual(self.send.call_count, 1)
-            self.assertEqual(c.get("/ops/orders").status_code, 200)
             clock.return_value += 1
             self.assertEqual(c.get("/ops/orders").location, "/ops/login")
-            expired = c.get("/ops/login").text
-            self.assertNotIn("verification-time.js", expired)
-            self.assertIn("Send email code", expired)
+            self.assertIn("Send email code", c.get("/ops/login").text)
             self.assertEqual(self.begin_login(c).location, "/ops/verify")
             self.assertEqual(self.send.call_count, 2)
+
+    def test_old_otp_only_token_cannot_open_workspace(self):
+        c = self.client
+        token = secrets.token_urlsafe(32)
+        from hashlib import sha256
+        with closing(sqlite3.connect(self.db)) as conn, conn:
+            conn.execute("INSERT INTO staff_browsers VALUES(?,?,?)",
+                         (sha256(token.encode()).hexdigest(), sha256(b"owner@example.org").hexdigest(), int(time())+3600))
+        for name in ("staff_browser", "staff_access"):
+            c.set_cookie(name, token, path="/ops")
+        self.assertEqual(c.get("/ops/orders").location, "/ops/login")
+        self.assertEqual(self.begin_login(c).location, "/ops/verify")
 
     def test_dashboard_email_timer_in_live_views(self):
         c = self.client
@@ -175,18 +183,18 @@ class SecurityTests(unittest.TestCase):
             self.assertNotIn("staff-verification", self.app.test_client().get("/m/1", follow_redirects=True).text)
             self.assertEqual(self.send.call_count, 1)
 
-    def test_shared_and_forgotten_browsers(self):
+    def test_shared_and_signed_out_browsers(self):
         c = self.client
         self.login(c)
-        cookie = c.get_cookie("staff_browser", path="/ops")
-        c.get("/ops/login")
-        c.post("/ops/login", data=dict(action="forget", csrf=self.csrf(c)))
-        self.assertIsNone(c.get_cookie("staff_browser", path="/ops"))
-        c.set_cookie("staff_browser", cookie.value, path="/ops")
+        cookie = c.get_cookie("staff_access", path="/ops")
+        c.post("/ops/logout", data=dict(csrf=self.csrf(c)))
+        self.assertIsNone(c.get_cookie("staff_access", path="/ops"))
+        c.set_cookie("staff_access", cookie.value, path="/ops")
+        self.assertEqual(c.get("/ops/floor").location, "/ops/login")
         self.assertEqual(self.begin_login(c).location, "/ops/verify")
         result = c.post("/ops/verify", data=dict(csrf=self.csrf(c), code=self.inbox.code, shared="yes"))
         self.assertEqual(result.location, "/ops/floor")
-        self.assertIsNone(c.get_cookie("staff_browser", path="/ops"))
+        self.assertIsNone(c.get_cookie("staff_access", path="/ops"))
         self.assertIn("Email code at next sign-in", c.get("/ops/floor").text)
         self.assertEqual(self.begin_login(c).location, "/ops/verify")
 
@@ -419,7 +427,8 @@ class SecurityTests(unittest.TestCase):
 
     def test_background_refresh_does_not_extend_staff_session(self):
         with patch("app.time", return_value=100000) as clock:
-            self.login(self.client)
+            self.begin_login(self.client)
+            self.client.post("/ops/verify", data=dict(csrf=self.csrf(self.client), code=self.inbox.code, shared="yes"))
             for elapsed in (100, 900, 1799, 1800):
                 clock.return_value = 100000 + elapsed
                 response = self.client.get("/ops/orders", headers={"X-Saffron-Poll": "1"})
@@ -470,7 +479,7 @@ class SecurityTests(unittest.TestCase):
         self.assertEqual(client.get("/ops/floor").location, "/ops/login")
         with patch("app.time", return_value=100000):
             self.login(client)
-        with patch("app.time", return_value=101801):
+        with patch("app.time", return_value=186400):
             self.assertEqual(client.get("/ops/orders").location, "/ops/login")
 
     def test_staff_change_revokes_other_sessions(self):

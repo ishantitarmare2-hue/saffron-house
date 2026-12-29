@@ -41,7 +41,7 @@ Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel
 
 ## Staff workspace
 
-[Staff sign-in](https://saffron-house-ishant.vercel.app/ops/login) requires a staff password and email verification. A verified browser can sign in with just the password for 24 hours. On phones, the menu stays at the top and closes when staff select a section or tap outside it.
+[Staff sign-in](https://saffron-house-ishant.vercel.app/ops/login) requires a staff password and email verification. Choose **Stay signed in for 24 hours** on a private device to reopen the workspace without either prompt. The deadline stays fixed. **Sign out** ends access immediately. Use **Verify once on a shared device** on shared equipment. On phones, the menu stays at the top and closes when staff select a section or tap outside it.
 
 ![Floor overview showing six tables and current service activity](docs/screenshots/floor.webp)
 

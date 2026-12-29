@@ -47,11 +47,11 @@
         <p class="eyebrow">Saffron House / Operations</p>
         <h1>{{ section_title }}</h1>
         {% set remaining = g.verified_until - now %}
-        <div class="live-label" id="staff-verification" title="Email verification for password-only sign-in on this browser">
+        <div class="live-label" id="staff-verification" title="Time left before you need a password and email code again">
           {{ icon('lock') }}
           {% if remaining > 0 %}
-          <span>Email verified · <strong id="verification-time" role="timer" data-seconds="{{ remaining }}">{{ '%02dh %02dm %02ds'|format(remaining // 3600, remaining // 60 % 60, remaining % 60) }}</strong> left</span>
-          <script defer src="{{ url_for('static', filename='verification-time.js', v=2) }}"></script>
+          <span>Signed in · <strong id="verification-time" role="timer" data-seconds="{{ remaining }}">{{ '%02dh %02dm %02ds'|format(remaining // 3600, remaining // 60 % 60, remaining % 60) }}</strong> left</span>
+          <script defer src="{{ url_for('static', filename='verification-time.js', v=3) }}"></script>
           {% else %}
           <span>Email code at next sign-in</span>
           {% endif %}
@@ -95,7 +95,7 @@
     <section class="panel password-panel stack">
       <p class="eyebrow">Account security</p>
       <h2>Other staff sessions · {{ other_sessions }}</h2>
-      <p>Sign out other devices, clear their 24-hour email checks and cancel unused password reset links. This device stays signed in.</p>
+      <p>Sign out other devices, end their 24-hour access and cancel unused password reset links. This device stays signed in.</p>
       <form method="post" action="{{ url_for('sign_out_others') }}" class="stack">
         {{ csrf() }}
         <label>Current staff password<input type="password" name="password" autocomplete="current-password" required></label>
