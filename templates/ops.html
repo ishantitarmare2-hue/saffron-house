@@ -3,7 +3,7 @@
 {% block title %}{{ tab|title }} · Saffron House Operations{% endblock %}
 {% block body_class %}ops-page{% endblock %}
 {% block content %}
-{% set section_title = {'customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
+{% set section_title = {'menu':'Menu management','customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
 <div class="ops-shell">
   <aside class="sidebar">
     <div class="sidebar-brand-card">
@@ -17,7 +17,7 @@
 
     <nav id="staff-nav" aria-label="Staff navigation">
       <p class="sidebar-section-label">Workspace</p>
-      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('password','Change password','lock')] %}
+      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('menu','Menu management','menu'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('password','Change password','lock')] %}
       <a href="/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
         <span class="sidebar-icon-well">{{ icon(ico, 'icon sidebar-icon') }}</span>
         <span>{{ label }}</span>
@@ -59,7 +59,7 @@
       </div>
       <div class="ops-heading-actions">
         <a class="button primary" href="{{ url_for('customers') }}">{{ icon('menu') }}<span>Customer ordering</span></a>
-        {% if tab not in ('tables','password','customers') %}
+        {% if tab not in ('tables','password','customers','menu') %}
         <span class="live-label"><i aria-hidden="true"></i> Live updates</span>
         {% elif guest_origin %}
         <button type="button" class="button outline" data-print>{{ icon('print') }}<span>Print cards</span></button>
@@ -69,7 +69,9 @@
 
     {{ alerts() }}
 
-    {% if tab == 'password' %}
+    {% if tab == 'menu' %}
+    {% include 'manage_menu.html' %}
+    {% elif tab == 'password' %}
     <section class="panel password-panel">
       <h2>Staff sign-in</h2>
       <p>Use a unique passphrase of 15–256 characters. Other staff devices will need to sign in again.</p>

@@ -45,7 +45,7 @@
 </nav>
 {% endif %}
 
-<main class="guest-width guest-main" data-token="{{ token }}" data-visit="{{ seating }}" data-deal-price="{{ deal_price }}">
+<main class="guest-width guest-main" data-token="{{ token }}" data-visit="{{ seating }}" data-deal="{{ 1 if catalog.deal else 0 }}" data-deal-price="{{ deal_price }}">
   {{ alerts() }}
   {% if not visit %}
   <section class="panel stack" id="check-in">
@@ -73,7 +73,7 @@
         <span class="intro-pill">{{ icon('users') }} Shared table bill</span>
       </div>
     </div>
-    <figure class="cover-plate"><img src="{{ url_for('static',filename='dishes/bharwan-aloo.webp') }}" alt="Plated stuffed tandoori potatoes"><figcaption>Bharwan Tandoori Aloo</figcaption></figure>
+    {% if catalog.available(44) %}<figure class="cover-plate"><img src="{{ photo_url(catalog.dishes[44][7]) }}" alt=""><figcaption>{{ catalog.dishes[44][0] }}</figcaption></figure>{% endif %}
   </section>
 
   <div class="menu-controls">
@@ -165,7 +165,7 @@
         </div>
         <label class="deal-option" id="dish-deal-option" hidden>
           <input type="checkbox" id="dish-deal">
-          <span><strong>Add Mango Lassi · {{ deal_price|money }} each</strong><small>Meal deal · contains milk</small></span>
+          <span><strong>Add Mango Lassi · {{ deal_price|money }} each</strong><small>Meal deal · Contains {{ catalog.dishes[5][4] }}</small></span>
         </label>
         {% if not visit %}
         <p class="notice">Close this photo and enter your table code at the top of the menu to order.</p>
@@ -422,8 +422,10 @@
         <span class="reward-gains">This visit<br>Games +<span data-game-earned>{{ rankings.wins.values()|sum }}</span> · Food +{{ earned or 0 }}</span>
       </div>
       <p class="loyalty-copy">Earn {{ game_bonus }} points for your first win in each game this visit, up to {{ game_bonus * game_names|length }} points. Served food earns 1 point per ₹10. Keep using this browser or app to carry your balance forward.</p>
+      {% if rewards %}
       <progress class="reward-progress" value="{{ [balance, rewards.values()|max]|min }}" max="{{ rewards.values()|max }}" aria-label="Progress toward unlocking all rewards"></progress>
       <div class="reward-meta">Choose a free item · Regular portion</div>
+      {% else %}<p>No rewards are available right now. Your points are saved.</p>{% endif %}
       <div class="reward-grid">
         {% for key,cost in rewards.items() %}
         {% set dish = reward_menu[key] %}
@@ -432,7 +434,7 @@
           <input type="hidden" name="visit" value="{{ visit_key }}">
           <input type="hidden" name="request_id" value="{{ request_id }}-{{ key }}">
           <input type="hidden" name="reward" value="{{ key }}">
-          <img width="72" height="72" src="{{ url_for('static',filename='dishes/' ~ dish[7] ~ '.webp') }}" alt="">
+          <img width="72" height="72" src="{{ photo_url(dish[7]) }}" alt="">
           <div><h3>{{ dish[0] }}</h3><small>{{ cost }} pts · Contains {{ dish[4]|lower }}</small></div>
           {% if visit and visit.split %}
           <button type="button" disabled>Payment started</button>

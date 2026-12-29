@@ -31,7 +31,7 @@ Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel
 | ![Order with a kitchen countdown and preparation notes](docs/screenshots/orders.webp) | ![Six games and the guest's rewards balance](docs/screenshots/extras.webp) | ![Itemised bill for Table 03 with a ₹700 total](docs/screenshots/bill.webp) |
 
 1. **Join a table.** Scan the menu QR code, type the short link or choose a table manually. Browse freely, then enter the 8-digit code from staff to order. Each phone needs a separate code. Guests at the same table share orders and a bill.
-2. **Explore 137 menu items.** Search by name or filter by vegetarian and non-vegetarian dishes. Browse starters, mains, breads, drinks, desserts and ice cream. Mains include Bhaji, Dal, Rice & Biryani, Chapati & Paratha and Non-veg Curries.
+2. **Explore the menu.** The starter catalog includes 137 dishes. Search by name or filter by vegetarian and non-vegetarian dishes. Browse starters, mains, breads, drinks, desserts and ice cream. Mains include Bhaji, Dal, Rice & Biryani, Chapati & Paratha and Non-veg Curries.
 3. **Customise a dish.** Open its photo to see pricing and allergen information. Choose a portion where available, select a spice level and leave kitchen notes. Change quantities on the menu or edit the basket before submitting. Paneer Makhani has an optional Mango Lassi deal.
 4. **Follow preparation.** Orders progress through **Placed → Cooking → Ready → Served**. Each item retains its photo, quantity, portion, spice level, notes and price.
 5. **Request service.** Call a waiter or request water, napkins or the bill. Follow each request through staff acceptance and arrival.
@@ -52,6 +52,7 @@ Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel
 | **Kitchen display** | Start and complete tickets for Tandoor, Curry, Drinks and Snacks. An order becomes ready when all its stations finish. |
 | **Payments** | Review items, payer details, tips and payment methods. Confirm payment and print an itemised receipt. |
 | **Rewards** | Search by rewards ID or quiz nickname, filter by table and visit, review points and decide pending redemptions. |
+| **[Menu management](https://saffron-house-ishant.vercel.app/ops/menu)** | Add dishes, edit descriptions, sections, allergens, prices and kitchen stations, or mark dishes sold out. Upload JPEG, PNG and WebP photos from a browser. Delete removes a dish from ordering. Restore it from the Deleted filter, then select Make available. Existing order prices stay unchanged. |
 | **Table QR codes** | Print all six cards or reprint one. Each card includes a table number, menu QR and short link. Configure guest Wi-Fi to add a join QR and manual connection details. |
 | **Account** | Change the staff password, sign out or request an email reset when recovery is configured. |
 
@@ -141,6 +142,8 @@ Run `python -m unittest -v test_rewards` to check game awards, redemptions, paym
 To reset a local staff password, stop the server, run `python -m flask --app app reset-password` and restart the server.
 
 ## Deployment
+
+**Menu storage for v1.13.** Apply the two additive tables in [catalog.SCHEMA](catalog.py) as the database owner before deploying to an existing serverless environment. Grant the application role SELECT, INSERT and UPDATE on `menu_changes` and SELECT and INSERT on `menu_photos`. Include both in backups. Photos are re-encoded as WebP and served publicly by hash. Replacing a photo or hiding a dish retains the old image in storage.
 
 The [live app](https://saffron-house-ishant.vercel.app/) runs Flask and serves static assets on Vercel with Neon PostgreSQL. From a clean checkout, run `python build_preview.py --production` to assemble `.production-build` for deployment. For isolated testing, run `python build_preview.py` and deploy `.preview-build` as a protected preview. Use separate database credentials and session secrets for each environment. See [environment checks](vercel_settings.py) for the expected roles, databases and hostnames.
 

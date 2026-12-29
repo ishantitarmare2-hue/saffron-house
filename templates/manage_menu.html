@@ -1,0 +1,65 @@
+<section class="panel catalog" aria-label="Manage dishes">
+  <div class="catalog-bar">
+    <div><h2>Dish library</h2><small id="match-count" aria-live="polite"></small></div>
+    <button class="button primary" id="new-dish">＋ Add dish</button>
+  </div>
+  <div class="catalog-filters">
+    <input type="search" placeholder="Search dishes" id="dish-query" aria-label="Search dishes">
+    <select id="section-filter" aria-label="Filter by section">
+      <option value="">All sections</option>
+      {% for section in sections %}<option>{{ section }}</option>{% endfor %}
+    </select>
+    <select id="stock-filter" aria-label="Filter by availability">
+      <option value="">On menu</option><option value="available">Available</option>
+      <option value="sold">Sold out</option><option value="deleted">Deleted</option>
+    </select>
+  </div>
+  {% for key, dish in catalog.dishes.items()|reverse %}
+  {% set state = catalog.state[key] %}
+  <article class="catalog-row" data-state="{{ state }}" data-item='{{ dish|tojson }}' {% if state == 'deleted' %}hidden{% endif %}>
+    <img loading="lazy" src="{{ photo_url(dish[7]) }}" alt="" width="84" height="72">
+    <div><small>{{ dish[10] or dish[1] }} · {{ dish[9] }}</small>
+      <h3>{{ dish[0] }}</h3>
+      <span class="stock">{{ {'sold':'Sold out','available':'Available','deleted':'Deleted'}[state] }}</span>
+    </div>
+    <strong>{{ dish[3]|money }}</strong>
+    <form method="post">
+      {{ csrf() }}<input type="hidden" name="id" value="{{ key }}">
+      <input type="hidden" name="revision" value="{{ catalog.revision[key] }}">
+      {% if state == 'deleted' %}
+      <button class="button outline compact" name="action" value="restore">Restore as sold out</button>
+      {% else %}
+      <button class="button outline compact" name="action" value="{{ 'sold' if state=='available' else 'available' }}">{{ 'Mark sold out' if state=='available' else 'Make available' }}</button>
+      <button type="button" class="button primary compact" data-edit>Edit</button>
+      <button class="button compact remove" name="action" value="delete">Delete</button>
+      {% endif %}
+    </form>
+  </article>
+  {% endfor %}
+  <p id="no-matches" hidden>No dishes match these filters.</p>
+</section>
+<dialog id="dish-editor" aria-labelledby="editor-title">
+  <form method="post" enctype="multipart/form-data">
+    {{ csrf() }}<input type="hidden" name="id"><input type="hidden" name="revision">
+    <input type="hidden" name="action" value="save">
+    <header class="catalog-bar"><h2 id="editor-title">Add dish</h2><button type="button" class="button outline compact" id="cancel-edit">Cancel</button></header>
+    <div class="editor-grid">
+      <div class="upload-area"><img id="photo-preview" alt="Dish preview" hidden>
+        <label>Dish photo<input type="file" name="photo" accept="image/jpeg,image/png,image/webp">
+        <small>JPEG, PNG or WebP · up to 20 MP. Large photos are resized before upload.</small></label>
+      </div>
+      <label>Dish name<input name="name" required maxlength="70" placeholder="e.g. Kadai Paneer"></label>
+      <label>Price in ₹<input name="price" type="number" inputmode="numeric" required min="1" max="99999"></label>
+      <label class="span">Description<textarea name="description" required maxlength="240" rows="2"></textarea></label>
+      <label>Menu section<select name="section">{% for s, category in sections.items() %}<option value="{{ s }}">{{ category }}{% if category != s %} · {{ s }}{% endif %}</option>{% endfor %}</select></label>
+      <label>Kitchen station<select name="station">{% for s in stations %}<option>{{ s }}</option>{% endfor %}</select></label>
+      <label>Diet<select name="diet"><option>Veg</option><option>Non-veg</option></select></label>
+      <label>Spice level<select name="spice"><option>Mild</option><option>Medium</option><option>Hot</option></select></label>
+      <label class="span">Allergens<input name="allergens" maxlength="140" required placeholder="e.g. Milk, cashews"></label>
+      <label class="check"><input type="checkbox" name="portions"> Half portion at 75%</label>
+      <label class="check"><input type="checkbox" name="sold"> Sold out</label>
+    </div>
+    <p role="alert" id="editor-error" hidden></p>
+    <button class="button primary wide" id="save-dish">Save dish</button>
+  </form>
+</dialog>

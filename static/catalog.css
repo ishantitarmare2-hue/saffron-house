@@ -1,0 +1,40 @@
+.catalog-bar,.catalog-row form,.upload-area{display:flex;align-items:center;gap:10px}
+.catalog-bar{justify-content:space-between;margin-bottom:18px}
+.catalog-bar h2,.catalog-row h3{margin:0;overflow-wrap:anywhere}
+.catalog small,.upload-area small{color:var(--muted);font-weight:500}
+.catalog-filters,.catalog-row,.editor-grid{display:grid;gap:14px}
+.catalog-filters{grid-template-columns:2fr 1fr 1fr;margin-bottom:16px}
+.catalog-row{grid-template-columns:84px minmax(120px,1fr) auto auto;align-items:center;padding:14px 0;border-top:1px solid var(--line)}
+.catalog-row[hidden],#photo-preview[hidden]{display:none}
+.catalog-row img,#photo-preview{object-fit:cover;border-radius:12px;width:84px;height:72px}
+.catalog-row h3{font-size:1.17rem;margin:3px 0}
+.stock{font-weight:700;font-size:.8rem;color:#286347}
+.stock:before{content:"●";margin-right:6px;font-size:.75em}
+.catalog-row:not([data-state=available]) .stock,.catalog-row .remove,#editor-error{color:var(--rust)}
+.catalog-row .remove{background:var(--rust-soft)}
+#dish-editor{width:min(610px,96vw);max-height:92dvh;overflow:auto;padding:clamp(16px,3vw,28px);border:0;border-radius:20px;color:var(--ink);background:var(--paper);box-shadow:var(--shadow-lg)}
+#dish-editor::backdrop{background:#26151bbb}
+.editor-grid{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:22px}
+.editor-grid label{display:grid;gap:6px;font-size:.9rem;min-width:0}
+.editor-grid .check{display:flex;align-items:center}
+.check input{width:19px;height:19px;min-height:0;accent-color:var(--forest)}
+.editor-grid .span,.upload-area{grid-column:1/-1}
+.upload-area{padding:12px;background:var(--paper-soft);border:1px dashed var(--line-strong);border-radius:14px}
+.upload-area input{max-width:100%;padding:4px;font-size:.9rem}
+.catalog-filters>*,.editor-grid :is(select,textarea,input:not([type=checkbox])){width:100%;min-width:0}
+@media(max-width:1120px){
+.catalog-row{grid-template-columns:72px minmax(0,1fr) auto}
+.catalog-row img{width:72px}
+.catalog-row form{grid-column:1/-1;flex-wrap:wrap}
+.catalog-row form button{flex:auto;min-height:42px}
+}
+@media(max-width:650px){
+.catalog{padding:14px}
+.catalog-filters{grid-template-columns:1fr 1fr;gap:8px}
+#dish-query{grid-column:1/-1}
+.catalog-bar h2{font-size:1.45rem}
+.catalog-row form{gap:6px}
+.catalog-row form .button{padding:8px;font-size:.82rem}
+.editor-grid{gap:12px}
+.editor-grid label:nth-child(5),.editor-grid label:nth-child(6){grid-column:1/-1}
+}

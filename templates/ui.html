@@ -114,7 +114,7 @@
 <div class="line ordered-item">
   <div class="basket-item-summary">
     {% set photo = dish_photos.get(item.dish) %}
-    {% if photo %}<img class="basket-photo" src="{{ url_for('static', filename='dishes/' ~ photo ~ '.webp') }}" alt="" width="80" height="80" loading="lazy">{% endif %}
+    {% if photo %}<img class="basket-photo" src="{{ photo_url(photo) }}" alt="" width="80" height="80" loading="lazy">{% endif %}
     <div class="ordered-dish-details">
       <div class="ordered-dish-head">
         <strong><span class="qty-pill">{{ item.qty }}×</span> {{ item.dish }}</strong>

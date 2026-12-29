@@ -116,7 +116,7 @@ function initializeMenu() {
           !Number.isInteger(line.qty) || line.qty < 1 || line.qty > 20 ||
           !["Mild", "Medium", "Hot"].includes(line.spice) ||
           typeof line.notes !== "string" || line.notes.length > 160 ||
-          typeof line.deal !== "boolean" || (line.deal && line.id !== 1)) continue;
+          typeof line.deal !== "boolean" || (line.deal && (line.id !== 1 || guest.dataset.deal !== "1"))) continue;
       const unit = portionPrice(dish, line.size) + (line.deal ? dealPrice : 0);
       if (unit !== line.unit) repriced = true;
       restored.push({...line, unit});
@@ -150,7 +150,7 @@ function initializeMenu() {
     size.replaceChildren(...(current[9] ? ["Full", "Half"] : ["Regular"]).map(value => new Option(value)));
     if (line) size.value = line.size;
     mealDeal.checked = line?.deal ?? false;
-    byId("dish-deal-option").hidden = current[0] !== 1;
+    byId("dish-deal-option").hidden = current[0] !== 1 || guest.dataset.deal !== "1";
     qty.value = line?.qty ?? 1;
     byId("dish-notes").value = line?.notes ?? "";
     showPrice();

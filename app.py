@@ -1,5 +1,6 @@
 import os
 import hmac
+import catalog
 import secrets
 from hashlib import sha256
 from urllib.request import Request, urlopen
@@ -169,11 +170,7 @@ for category in ("Starters", "Mains", "Breads", "Drinks", "Desserts & Ice Cream"
             section = dish[10] if len(dish) > 10 else category
             MENU_SECTIONS.setdefault(section, {})[dish_id] = dish
 
-DISH_PHOTOS = {dish[0]: dish[7] for dish in MENU.values()}
-DISH_PHOTOS["Mango Lassi (meal deal)"] = DISH_PHOTOS["Mango Lassi"]
 REWARDS = {8: 100, 24: 150, 9: 200, 5: 200}
-for reward_id in REWARDS:
-    DISH_PHOTOS[MENU[reward_id][0] + " (reward)"] = MENU[reward_id][7]
 
 STATIONS = ("Tandoor", "Curry", "Drinks", "Snacks")
 METHODS = ("Cash", "UPI", "Bank transfer", "Card", "Apple Pay", "Google Pay")
@@ -289,7 +286,7 @@ def game_points(game, seed, moves):
     abort(400, "Incomplete game.")
 
 
-SCHEMA = """
+SCHEMA = catalog.SCHEMA + """
 CREATE TABLE IF NOT EXISTS staff_sessions(
     digest TEXT PRIMARY KEY, expires BIGINT NOT NULL, last_seen BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS staff_browsers(
@@ -562,8 +559,12 @@ def create_app(database=None, announce=False):
                        email_verified=digest(recovery_email()))
         csrf_token()
 
+    current_menu = catalog.install(app, MENU, MENU_SECTIONS, STATIONS, REWARDS, all_rows, write)
+
     @app.before_request
     def protect():
+        if request.endpoint == "menu_photo":
+            return
         if shared and not test_mail and request.endpoint != "static":
             # The DB role also enforces this during cutover and rollback.
             if not one("SELECT has_table_privilege(current_user,'public.orders','INSERT') AS enabled")["enabled"]:
@@ -575,7 +576,11 @@ def create_app(database=None, announce=False):
             if (request.headers.get("Sec-Fetch-Site") in ("cross-site", "same-site")
                     or (origin is not None and origin != request.host_url.rstrip("/"))):
                 abort(403, "Submit this form from Saffron House.")
-            if request.content_length and request.mimetype != "application/x-www-form-urlencoded":
+            if request.endpoint == "save_menu" and request.mimetype == "multipart/form-data":
+                request.max_content_length = 4 * 1024 * 1024 + 16384
+                request.max_form_memory_size = 128 * 1024
+                request.max_form_parts = 20
+            elif request.content_length and request.mimetype != "application/x-www-form-urlencoded":
                 abort(415)
             if len(request.form) > 50 or any(len(values) != 1 for _, values in request.form.lists()):
                 abort(400, "Invalid form fields.")
@@ -614,7 +619,9 @@ def create_app(database=None, announce=False):
 
     @app.after_request
     def headers(response):
-        if request.endpoint != "static":
+        if request.endpoint == "menu_photo" and response.status_code == 200:
+            response.headers["Cache-Control"] = "public, max-age=86400, immutable"
+        elif request.endpoint != "static":
             response.headers["Cache-Control"] = "no-store"
         elif request.path.endswith(".webp") and response.status_code in (200, 304):
             response.headers["Cache-Control"] = "public, max-age=86400"
@@ -1118,10 +1125,10 @@ def create_app(database=None, announce=False):
             return dict(standings(table, member), points=points, bonus=bonus)
 
     @lru_cache(maxsize=2)
-    def menu_cards(can_order):
+    def menu_cards(can_order, menu):
         # Only public catalog data goes here. Never cache a guest page or session.
         template = app.jinja_env.get_template("menu_cards.html")
-        return Markup(template.render(menu_sections=MENU_SECTIONS, can_order=can_order))
+        return Markup(template.render(menu_sections=menu.groups, can_order=can_order, catalog=menu))
 
     @app.get("/t/<token>")
     def guest(token):
@@ -1165,11 +1172,12 @@ def create_app(database=None, announce=False):
         scores = all_rows("""SELECT MIN(nickname) AS nickname,SUM(correct) AS points FROM quiz_answers WHERE visit_id=?
             GROUP BY member_id ORDER BY points DESC,nickname""", (visit["id"],)) if tab == "extras" else []
         question = QUIZ[len(answers)] if len(answers) < len(QUIZ) else None
+        menu = current_menu()
         close_db(None)
         can_order = bool(visit and not visit["split"])
         return render_template(
-            "guest.html", table=table, token=token, seating=seating, dish_photos=DISH_PHOTOS,
-            menu_cards=menu_cards(can_order) if tab == "menu" else None,
+            "guest.html", table=table, token=token, seating=seating, dish_photos=menu.photos, catalog=menu,
+            menu_cards=menu_cards(can_order, menu) if tab == "menu" else None,
             visit=visit, orders=orders, bill=bill,
             calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
@@ -1177,7 +1185,7 @@ def create_app(database=None, announce=False):
             card_quotes={str(n): [card_saving(total, n, i, payments) for i in range(1, n + 1)]
                          for n in (1, 2, 3) if not visit["split"] or n == visit["split"]} if can_pay else {},
             card_cap=CARD_CAP,
-            rewards=REWARDS, reward_menu=MENU, game_bonus=GAME_BONUS, win_score=WIN_SCORE,
+            rewards={k: v for k, v in REWARDS.items() if menu.available(k)}, reward_menu=menu.dishes, game_bonus=GAME_BONUS, win_score=WIN_SCORE,
             balance=rankings["balance"] if rankings else 0,
             answers=answers, question=question, rounds=len(QUIZ), scores=scores, game_names=GAME_NAMES,
             rankings=rankings, reward_code=reward_code(member),
@@ -1220,10 +1228,14 @@ def create_app(database=None, announce=False):
                 member = member_id()
                 ensure_member(conn, member)
                 lines = []
+                menu = current_menu()
                 for line in cart:
                     if not isinstance(line, dict):
                         abort(400)
-                    dish = MENU.get(integer(line.get("id"), 1, max(MENU)))
+                    key = integer(line.get("id"), 1, 2147483647)
+                    if not menu.available(key):
+                        abort(409, "A dish is no longer available. Refresh the menu and review your order.")
+                    dish = menu.dishes[key]
                     qty = integer(line.get("qty"), 1, 20)
                     size, spice, notes = line.get("size"), line.get("spice"), line.get("notes", "")
                     if not dish or size not in (("Half", "Full") if dish[8] else ("Regular",)) or spice not in ("Mild", "Medium", "Hot"):
@@ -1232,9 +1244,12 @@ def create_app(database=None, announce=False):
                             or any(0xD800 <= ord(char) <= 0xDFFF for char in notes)):
                         abort(400, "Keep each note under 160 characters.")
                     unit = dish[3] * 3 // 4 if size == "Half" else dish[3]
+                    quoted = unit + (DEAL_PRICE if line.get("deal") is True else 0)
+                    if line.get("unit", quoted) != quoted or line.get("name", dish[0]) != dish[0]:
+                        abort(409, "The menu changed. Refresh the menu and review your order.")
                     lines.append((dish[0], size, spice, notes.strip(), qty, unit, dish[6]))
                     if line.get("deal") is True:
-                        if dish != MENU[1]:
+                        if key != 1 or not menu.deal:
                             abort(400, "This dish does not have a lassi offer.")
                         lines.append(("Mango Lassi (meal deal)", "Regular", "Mild", "", qty, DEAL_PRICE, "Drinks"))
                 order_id = conn.execute(
@@ -1313,7 +1328,10 @@ def create_app(database=None, announce=False):
                 reward_id = integer(request.form.get("reward", "5"), 1, max(MENU))
                 if reward_id not in REWARDS:
                     abort(400, "Choose a reward from the list.")
-                dish, cost = MENU[reward_id], REWARDS[reward_id]
+                menu = current_menu()
+                if not menu.available(reward_id):
+                    abort(409, "This reward is unavailable.")
+                dish, cost = menu.dishes[reward_id], REWARDS[reward_id]
                 if visit["split"] or not conn.execute("UPDATE members SET balance=balance-? WHERE id=? AND balance>=?",
                                                       (cost, member, cost)).rowcount:
                     abort(409, "This reward is unavailable.")
@@ -1404,6 +1422,7 @@ def create_app(database=None, announce=False):
 
     @app.get("/ops/rewards")
     def reward_desk():
+        photos = current_menu().photos
         scope = request.args.get("scope", "all")
         if scope not in ("all", "open", "closed"):
             abort(400)
@@ -1459,7 +1478,7 @@ def create_app(database=None, announce=False):
                 guest["redemptions"].append(dict(order=row["order_id"], table=row["table_id"],
                     actionable=status == "New" and row["closed"] is None,
                     time=datetime.fromtimestamp(row["created"]).strftime("%d %b %Y · %H:%M"),
-                    cost=row["redeemed"], status=status, photo=DISH_PHOTOS.get(row["dish"]),
+                    cost=row["redeemed"], status=status, photo=photos.get(row["dish"]),
                     name=row["dish"].removesuffix(" (reward)")))
         matches = [g for g in customers.values() if search.casefold() in
                    " ".join([g["code"], *g["names"]]).casefold()]
@@ -1616,7 +1635,7 @@ def create_app(database=None, announce=False):
                 ORDER BY o.id,i.id""", visits):
                 bill_items.setdefault(item["visit_id"], []).append(item)
         return render_template("ops.html", tab="payments", payments=payments,
-                               page=page, more=more, bill_items=bill_items, dish_photos=DISH_PHOTOS)
+                               page=page, more=more, bill_items=bill_items, dish_photos=current_menu().photos)
 
     @app.get("/ops/payments/<int:payment_id>/receipt")
     def receipt(payment_id):
@@ -1644,7 +1663,7 @@ def create_app(database=None, announce=False):
             orders = [dict(row) for row in all_rows("""SELECT o.*, v.table_id FROM orders o
                 JOIN visits v ON v.id=o.visit_id WHERE v.closed IS NULL""" + active + " ORDER BY o.id DESC")]
             attach_details(orders, kitchen=tab == "kitchen")
-            return render_template("ops.html", tab=tab, orders=orders, dish_photos=DISH_PHOTOS)
+            return render_template("ops.html", tab=tab, orders=orders, dish_photos=current_menu().photos)
         stamp = int(time())
         start = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         tables = all_rows("""SELECT t.*,v.id AS visit_id,v.split,
@@ -1674,7 +1693,7 @@ def create_app(database=None, announce=False):
                 (SELECT COUNT(*) FROM table_devices d WHERE d.visit_id=v.id AND d.expires>?) AS devices
                 FROM visits v LEFT JOIN table_codes c ON c.visit_id=v.id AND c.expires>? AND c.failures<8
                 WHERE v.closed IS NULL""", (stamp, stamp))}
-        return render_template("ops.html", tab=tab, tables=tables, access=access, calls=calls, dish_photos=DISH_PHOTOS,
+        return render_template("ops.html", tab=tab, tables=tables, access=access, calls=calls,
                                payments=payments, reviews=reviews, sales=sales, count=count, links=links, wifi=guest_wifi() if tab == "tables" else None, guest_origin=origin, stamp=stamp, dispatch=dispatch)
 
     @app.post("/ops/action/<action>/<int:identifier>")

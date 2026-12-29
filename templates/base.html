@@ -7,7 +7,11 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='saffron-house.svg', v='07') }}">
   <title>{% block title %}Saffron House{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static',filename='style.css', v='07') }}">
-  <script defer src="{{ url_for('static',filename='app.js',v='table2') }}"></script>
+  <script defer src="{{ url_for('static',filename='app.js',v='menu13') }}"></script>
+  {% if request.endpoint == 'manage_menu' %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='catalog.css') }}">
+  <script defer src="{{ url_for('static', filename='catalog.js') }}"></script>
+  {% endif %}
   {% if tab == 'rewards' %}
   <link rel="stylesheet" href="{{ url_for('static',filename='staff_rewards.css',v=2) }}">
   {% endif %}

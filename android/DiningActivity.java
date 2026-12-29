@@ -29,6 +29,8 @@ public class DiningActivity extends Activity {
         COOKIE_WRITES.execute(cookies::flush);
     }
 
+    private static final int PICK_DISH_PHOTO = 1313;
+    private android.webkit.ValueCallback<android.net.Uri[]> pendingPhoto;
     private WebView browser;
     private String origin;
     private boolean showingError;
@@ -89,6 +91,24 @@ public class DiningActivity extends Activity {
             }
         });
         browser.setWebChromeClient(new android.webkit.WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView view,
+                    android.webkit.ValueCallback<android.net.Uri[]> callback, FileChooserParams params) {
+                if (!(origin + "/ops/menu").equals(view.getUrl()) || !origin.startsWith("https://")
+                        || pendingPhoto != null) return false;
+                android.content.Intent pick = new android.content.Intent(android.content.Intent.ACTION_OPEN_DOCUMENT)
+                        .addCategory(android.content.Intent.CATEGORY_OPENABLE).setType("image/*")
+                        .putExtra(android.content.Intent.EXTRA_MIME_TYPES,
+                                new String[]{"image/jpeg", "image/png", "image/webp"});
+                pendingPhoto = callback;
+                try {
+                    startActivityForResult(pick, PICK_DISH_PHOTO);
+                } catch (android.content.ActivityNotFoundException e) {
+                    pendingPhoto = null;
+                    callback.onReceiveValue(null);
+                }
+                return true;
+            }
+
             @Override public boolean onJsPrompt(WebView view, String url, String message,
                     String value, android.webkit.JsPromptResult result) {
                 if (!url.startsWith(origin + "/ops/") || !"saffron-print".equals(message)) return false;
@@ -127,6 +147,14 @@ public class DiningActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PICK_DISH_PHOTO && pendingPhoto != null) {
+            android.net.Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
+            boolean allowed = uri != null && "content".equals(uri.getScheme())
+                    && (origin + "/ops/menu").equals(browser.getUrl())
+                    && !(getPackageName() + ".updates").equals(uri.getAuthority());
+            pendingPhoto.onReceiveValue(allowed ? new android.net.Uri[]{uri} : null);
+            pendingPhoto = null;
+        }
         if (request == AppUpdates.INSTALL_PERMISSION) updates.permissionResult();
     }
 

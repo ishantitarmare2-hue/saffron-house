@@ -50,7 +50,7 @@
     <h3>Free dishes &amp; drinks</h3>
     {% for item in guest.redemptions %}
     <div class="ledger-order">
-      {% if item.photo %}<img src="{{ url_for('static', filename='dishes/' ~ item.photo ~ '.webp') }}" alt="" loading="lazy" width="54" height="54">{% endif %}
+      {% if item.photo %}<img src="{{ photo_url(item.photo) }}" alt="" loading="lazy" width="54" height="54">{% endif %}
       <div class="ledger-dish"><strong>{{ item.name }}</strong><small>Order #{{ item.order }} · Table {{ '%02d'|format(item.table) }} · {{ item.time }}</small></div>
       <span class="ledger-state {{ item.status|lower }}">{{ {'New':'Awaiting staff','Declined':'Refunded','Cooking':'Approved · Cooking'}.get(item.status,item.status) }}</span>
       <strong>{{ item.cost }} pts</strong>
