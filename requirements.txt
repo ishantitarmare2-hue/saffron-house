@@ -1,6 +1,6 @@
 Pillow>=12.2,<14
 Flask>=3.1,<4
-qrcode>=8,<9
+qrcode>=8.3.1,<9
 psycopg[binary]>=3.2,<4
 psycopg-pool>=3.2.4,<4
 XlsxWriter>=3.2.5,<4
