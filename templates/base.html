@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="{{ url_for('static',filename='games.css', v=3) }}">
   <script defer src="{{ url_for('static',filename='games.js', v=3) }}"></script>
   {% endif %}
+  <script defer src="{{ url_for('static',filename='access.js',v=1) }}"></script>
 </head>
 <body class="{% block body_class %}{% endblock %}">
   {% block content %}{% endblock %}

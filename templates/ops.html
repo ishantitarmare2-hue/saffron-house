@@ -157,6 +157,7 @@
                 <div class="stack">
                   <small>One-time code</small>
                   <strong data-table-code="{{ table.id }}">{{ gate.code }}</strong>
+                  <small>Expires in <span data-code-seconds="{{ gate.code_expiry - stamp }}">under 5 minutes</span></small>
                 </div>
                 {% endif %}
                 {% if gate %}<small>{{ gate.devices }} verified {{ 'phone' if gate.devices == 1 else 'phones' }}</small>{% endif %}

@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block title %}Access · Saffron House{% endblock %}
+{% block body_class %}login-page{% endblock %}
+{% block content %}
+<main class="login-card">
+  <div class="login-head">
+    <img class="brand-mark" src="{{ url_for('static', filename='saffron-house.svg') }}" alt="">
+    <div><p class="eyebrow">Saffron House</p>
+      <h1>{{ 'Please wait' if wait else 'Access restricted' }}</h1>
+    </div>
+  </div>
+  <p role="alert">{{ ('Too many attempts. Try again in ' ~ wait ~ ' seconds.') if wait else 'Your staff account does not have permission to use this section.' }}</p>
+  <a class="button primary wide" href="{{ back }}">Go back</a>
+</main>
+{% endblock %}

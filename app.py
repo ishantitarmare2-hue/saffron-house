@@ -1,6 +1,7 @@
 import os
 import hmac
 import catalog
+import staff_security
 import secrets
 from hashlib import sha256
 from urllib.request import Request, urlopen
@@ -286,7 +287,7 @@ def game_points(game, seed, moves):
     abort(400, "Incomplete game.")
 
 
-SCHEMA = catalog.SCHEMA + """
+SCHEMA = staff_security.SCHEMA + catalog.SCHEMA + """
 CREATE TABLE IF NOT EXISTS staff_sessions(
     digest TEXT PRIMARY KEY, expires BIGINT NOT NULL, last_seen BIGINT NOT NULL);
 CREATE TABLE IF NOT EXISTS staff_browsers(
@@ -708,10 +709,15 @@ def create_app(database=None, announce=False):
         code = request.form.get("code", "").strip()
         with write() as conn:
             now = int(time())
+            attempt = staff_security.reserve(conn, now, url_for("guest", token=table["token"]), {
+                "check:network:" + staff_security.client_address(shared): [(30, 60), (90, 900)],
+                "check:table:" + str(table["id"]): [(12, 60), (36, 900)],
+            })
             entry = one("""SELECT c.* FROM table_codes c JOIN visits v ON v.id=c.visit_id
                            WHERE v.table_id=? AND v.closed IS NULL AND c.expires>? AND c.failures<8""",
                         (table["id"], now))
             if entry and code.isascii() and secrets.compare_digest(entry["code"], code):
+                conn.execute("DELETE FROM access_events WHERE event=?", (attempt,))
                 conn.execute("DELETE FROM table_codes WHERE visit_id=?", (entry["visit_id"],))
                 conn.execute("""INSERT INTO table_devices(device, visit_id, expires) VALUES(?,?,?)
                                 ON CONFLICT(device) DO UPDATE SET visit_id=excluded.visit_id, expires=excluded.expires""",
@@ -766,24 +772,17 @@ def create_app(database=None, announce=False):
         return render_template("customers.html", tables=all_rows("SELECT id FROM tables ORDER BY id"))
 
     def check_staff_password():
-        # Reserve an attempt before hashing. All workers share one staff account.
-        now = int(time())
-        nonce = secrets.token_hex(16)
         with write() as conn:
-            conn.execute("DELETE FROM staff_attempts WHERE stamp<=?", (now - 900,))
-            stamps = [r["stamp"] for r in all_rows("SELECT stamp FROM staff_attempts ORDER BY stamp")]
-            wait = max([0] + [stamps[-limit] + window - now for limit, window in ((6, 60), (20, 900))
-                              if len(stamps) >= limit])
-            if wait:
-                abort(Response(f"Too many sign-in attempts. Try again in {wait} seconds.", 429,
-                               headers={"Retry-After": str(wait)}, mimetype="text/plain"))
-            conn.execute("INSERT INTO staff_attempts VALUES(?,?)", (nonce, now))
+            event = staff_security.reserve(conn, int(time()), url_for("login"), {
+                "password:account:owner": [(6, 60), (20, 900)],
+                "password:client:" + staff_security.client_address(shared): [(12, 60), (40, 900)],
+            })
             record = one("SELECT value FROM settings WHERE key='password'")
         password = request.form.get("current_password" if request.endpoint == "change_password" else "password", "")
         with hash_slots:
             valid = record and check_password_hash(record["value"], password)
         if valid:
-            db().execute("DELETE FROM staff_attempts WHERE nonce=?", (nonce,))
+            db().execute("DELETE FROM access_events WHERE event=?", (event,))
             return record
         return None
 
@@ -1689,7 +1688,7 @@ def create_app(database=None, announce=False):
         links = {row["id"]: (origin or "") + url_for("guest", token=row["token"]) for row in tables}
         access = {}
         if tab == "floor":
-            access = {r["id"]: r for r in all_rows("""SELECT v.id, c.code,
+            access = {r["id"]: r for r in all_rows("""SELECT v.id, c.code, c.expires AS code_expiry,
                 (SELECT COUNT(*) FROM table_devices d WHERE d.visit_id=v.id AND d.expires>?) AS devices
                 FROM visits v LEFT JOIN table_codes c ON c.visit_id=v.id AND c.expires>? AND c.failures<8
                 WHERE v.closed IS NULL""", (stamp, stamp))}
@@ -1756,6 +1755,11 @@ def create_app(database=None, announce=False):
                 table = one("SELECT id FROM tables WHERE id=?", (identifier,))
                 if not table:
                     abort(404)
+                stamp = int(time())
+                staff_security.reserve(conn, stamp, url_for("floor"), {
+                    "issue:table:" + str(identifier): [(12, 60), (60, 900)],
+                    "issue:staff:" + g.staff_key: [(60, 60), (240, 900)],
+                })
                 visit = visit_for(table, create=True)
                 conn.execute("DELETE FROM table_codes WHERE expires<=? OR failures>=8", (stamp,))
                 conn.execute("DELETE FROM table_devices WHERE expires<=?", (stamp,))

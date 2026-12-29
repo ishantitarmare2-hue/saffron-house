@@ -11,7 +11,7 @@ out = Path(".production-build" if production else ".preview-build")
 out.mkdir(exist_ok=True)
 copyfile("app.py", out / "restaurant.py")
 copyfile("production_entry.py" if production else "preview_entry.py", out / "app.py")
-for name in ("catalog.py", "postgres_store.py", "table_codes.py", "vercel_settings.py", "requirements.txt"):
+for name in ("staff_security.py", "catalog.py", "postgres_store.py", "table_codes.py", "vercel_settings.py", "requirements.txt"):
     copyfile(name, out / name)
 (out / ".python-version").write_text("3.13\n")
 (out / "vercel.json").write_text('{"framework":"flask","regions":["sin1"]}\n')
