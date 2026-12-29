@@ -11,7 +11,7 @@ Push the tag by itself and leave publication to Actions. Creating a release manu
 
 Use `vMAJOR.MINOR` or `vMAJOR.MINOR.PATCH` with no leading zeros. Minor and patch values must be below 1000. A missing patch is zero, so v1.5 and v1.5.0 represent the same build. Android version codes use major × 1,000,000 + minor × 1,000 + patch.
 
-The workflow compiles the app with SDK 35, verifies the package, version and original signing certificate, then publishes the signed APK with a checksum and generated release notes. It calls the README sync workflow directly. If only the documentation update fails, rerun **Sync Android release in README** on main.
+The workflow compiles the app with SDK 35, verifies the package, version and original signing certificate, then publishes the signed APK with a checksum and generated release notes. It calls **Sync Android APK and README** directly. This workflow also runs for published or edited releases. It checks the latest stable APK against the GitHub digest, original signing certificate, package ID and version. One commit updates the README and replaces the previous versioned Saffron House APK in `static/`. Older downloads remain available in Releases. If sync fails, rerun that workflow on main.
 
 To test without publishing, open **Actions → Build and release Android APK → Run workflow** on main. This checks the build and signing steps without uploading the APK, creating a tag or changing the README. Select **Skip signing** for a compiler test before adding secrets.
 
