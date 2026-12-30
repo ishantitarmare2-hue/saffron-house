@@ -1598,3 +1598,10 @@ dialog h2 { font: 400 1.75rem/1.1 Georgia, serif; }
 .cart-warning { color: #982e26; font-size: .86rem; overflow-wrap: anywhere; }
 .sync-message, #order-error { margin-block: 12px; }
 .basket-row button:disabled { opacity: .45; cursor: default; }
+
+.live-label.sync-stale { color: #982e26; background: #fff1dc; }
+.live-label.sync-stale i { background: #b05b17; box-shadow: none; }
+@media (max-width: 400px) {
+.order-stepper { gap: 3px; }
+.order-stepper li { font-size: .68rem; }
+}

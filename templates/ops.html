@@ -60,7 +60,7 @@
       <div class="ops-heading-actions">
         <a class="button primary" href="{{ url_for('customers') }}">{{ icon('menu') }}<span>Customer ordering</span></a>
         {% if tab not in ('tables','password','customers','menu','accounts') %}
-        <span class="live-label"><i aria-hidden="true"></i> Live updates</span>
+        <span class="live-label" data-sync-label><i aria-hidden="true"></i> Live updates</span>
         {% elif guest_origin %}
         <button type="button" class="button outline" data-print>{{ icon('print') }}<span>Print cards</span></button>
         {% endif %}
@@ -152,8 +152,8 @@
             {% endif %}
             <div class="tables-grid{{ ' has-dispatch' if dispatch else '' }}">
               {% for table in tables %}
-              {% set state_label = 'Needs help' if table.waiting else 'Ordering' if table.new_orders else 'Paying' if table.split else 'Cooking' if table.in_kitchen else 'Eating' if table.served_orders else 'Occupied' if table.visit_id else 'Available' %}
-              <article class="table-spot {{ 'attention' if table.waiting or table.new_orders else 'occupied' if table.visit_id else 'available' }}">
+              {% set state_label = 'Needs help' if table.waiting else 'Ready' if table.ready_orders else 'Received' if table.new_orders else 'Paying' if table.split else 'Preparing' if table.in_kitchen else 'Served' if table.served_orders else 'Occupied' if table.visit_id else 'Available' %}
+              <article class="table-spot {{ 'attention' if table.waiting or table.ready_orders or table.new_orders else 'occupied' if table.visit_id else 'available' }}">
                 <div class="table-icon{{ ' dispatch-target' if dispatch and dispatch.table_id == table.id else '' }}"><span>T{{ '%02d'|format(table.id) }}</span></div>
                 <strong class="table-state">{{ state_label }}</strong>
                 {% set gate = access.get(table.visit_id) %}
@@ -351,17 +351,17 @@
     </section>
 
     {% elif tab == 'orders' %}
-    <div data-live class="orders-grid">
+    <div data-live data-order-version="{{ order_version }}" class="orders-grid">
       {% for status in ('New','Cooking','Ready','Served','Declined') %}
       {% set group = orders|selectattr('status','equalto',status)|list %}
       <section class="order-column order-col-{{ status|lower }}">
         <div class="row column-heading">
-          <div class="row-gap"><span class="col-dot {{ status|lower }}" aria-hidden="true"></span><h2>{{ status }}</h2></div>
+          <div class="row-gap"><span class="col-dot {{ status|lower }}" aria-hidden="true"></span><h2>{{ status|order_stage }}</h2></div>
           <span class="count">{{ group|length }}</span>
         </div>
-        {% if not group %}<p class="empty-column">No {{ status|lower }} orders</p>{% endif %}
+        {% if not group %}<p class="empty-column">No orders here</p>{% endif %}
         {% for order in group %}
-        <article class="panel ticket">
+        <article class="panel ticket" data-order-id="{{ order.id }}" data-stage="{{ status|order_stage }}">
           <div class="row ticket-head">
             <span class="ticket-table-pill">T{{ '%02d'|format(order.table_id) }}</span>
             <span class="muted">#{{ order.id }} · {{ order.guests }} guests</span>
@@ -388,7 +388,7 @@
     </div>
 
     {% elif tab == 'kitchen' %}
-    <div data-live class="kitchen-grid">
+    <div data-live data-order-version="{{ order_version }}" class="kitchen-grid">
       {% for station in stations %}
       <section class="order-column kds-column">
         <div class="row column-heading">
@@ -397,16 +397,18 @@
         </div>
         {% for order in orders|reverse if station in order.tickets and order.status in ('Cooking','Ready') %}
         {% set ticket=order.tickets[station] %}
-        <article class="panel ticket kds-ticket">
+        <article class="panel ticket kds-ticket" data-order-id="{{ order.id }}" data-station="{{ station }}" data-stage="{{ ticket.status }}">
           <div class="row ticket-head">
             <span class="ticket-table-pill">T{{ '%02d'|format(order.table_id) }}</span>
-            <span class="status {{ 'ready' if ticket.status=='Ready' else 'new' }}">{{ ticket.status }}</span>
+            <span class="status {{ 'ready' if ticket.status=='Ready' else 'new' }}">{{ 'Received' if ticket.status=='Queued' else ticket.status }}</span>
           </div>
           <p class="muted kds-meta">Order #{{ order.id }} · <span data-elapsed="{{ ticket.changed }}">—</span></p>
           <div class="ordered-items-list">
             {% for item in order['items'] if item.station==station %}{{ ordered_item(item, dish_photos, show_total=false) }}{% endfor %}
           </div>
-          {% if ticket.status!='Ready' %}
+          {% if ticket.status=='Ready' %}
+          <small>{{ 'Ready to serve' if order.status=='Ready' else 'Waiting for other stations' }}</small>
+          {% else %}
           {{ staff_action('ticket',order.id,'Start prep' if ticket.status=='Queued' else 'Mark ready','button primary compact wide',station,ticket.status) }}
           {% endif %}
         </article>

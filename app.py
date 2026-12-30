@@ -743,6 +743,22 @@ def create_app(database=None, announce=False):
                 flash("Code unavailable or incorrect. Ask your server for a fresh table code.")
         return redirect(url_for("guest", token=table["token"]))
 
+    @app.template_filter("order_stage")
+    def order_stage(status):
+        return {"New": "Received", "Cooking": "Preparing"}.get(status, status)
+
+    def board_version(orders, scope):
+        # Items are immutable after submission. Include station progress even when
+        # the overall order is still preparing, and never reuse another role's view.
+        states = [(o["id"], o["status"], sorted(
+            (name, ticket["status"]) for name, ticket in o.get("tickets", {}).items()
+        )) for o in orders]
+        return sha256(repr((scope, states)).encode()).hexdigest()
+
+    def unchanged(version):
+        return (request.headers.get("X-Saffron-Poll") == "1" and
+                request.headers.get("X-Order-Version") == version)
+
     def attach_details(orders, kitchen=False):
         # Batch by order ID to keep query size bounded, including on SQLite.
         for start in range(0, len(orders), 400):
@@ -759,11 +775,12 @@ def create_app(database=None, announce=False):
                 for ticket in all_rows(f"SELECT * FROM tickets WHERE order_id IN ({placeholders})", ids):
                     group[ticket["order_id"]]["tickets"][ticket["station"]] = ticket
 
-    def orders_for(visit_id):
+    def orders_for(visit_id, *, details=True):
         orders = [dict(row) for row in all_rows("""SELECT o.*, COALESCE(om.redeemed,0) AS redeemed
             FROM orders o LEFT JOIN order_members om ON om.order_id=o.id
             WHERE o.visit_id=? ORDER BY o.id DESC""", (visit_id,))]
-        attach_details(orders)
+        if details:
+            attach_details(orders)
         return orders
 
     @app.get("/")
@@ -1278,18 +1295,27 @@ def create_app(database=None, announce=False):
             access = "browse" if not visit else "pay" if visit["split"] else "order"
             if request.args.get("access") != access or request.args.get("seat") != seating:
                 return {"error": "visit_changed"}, 409
-            version = one("SELECT COALESCE(SUM(revision), 0) AS v FROM menu_changes")["v"]
+            counters = one("""SELECT COALESCE(SUM(revision), 0) AS v,
+                (SELECT COUNT(*) FROM orders WHERE visit_id=? AND status NOT IN ('Served','Declined')) AS active
+                FROM menu_changes""", (state["visit_id"],))
+            badge = {"X-Active-Orders": str(counters["active"])}
+            version = counters["v"]
             if request.args["menu_since"] == str(version):
-                return Response(status=204)
+                return Response(status=204, headers=badge)
             menu = current_menu()
             close_db(None)
             return dict(version=menu.version, cards=str(menu_cards(access == "order", menu)),
-                        deal=menu.deal, allergens=menu.dishes[5][4], lassi=menu.revision[5])
+                        deal=menu.deal, allergens=menu.dishes[5][4], lassi=menu.revision[5]), 200, badge
         tab = request.args.get("view", "menu")
         if not visit or tab not in ("menu", "orders", "service", "bill", "extras"):
             tab = "menu"
         if tab in ("orders", "bill"):
-            orders = orders_for(visit["id"])
+            orders = orders_for(visit["id"], details=tab == "bill")
+            if tab == "orders":
+                version = board_version(orders, visit["id"])
+                if unchanged(version):
+                    return Response(status=204)
+                attach_details(orders)
         else:
             orders = all_rows("SELECT status FROM orders WHERE visit_id=? AND status NOT IN ('Served','Declined')",
                               (visit["id"],)) if visit else []
@@ -1319,7 +1345,7 @@ def create_app(database=None, announce=False):
         return render_template(
             "guest.html", table=table, token=token, seating=seating, dish_photos=menu.photos, catalog=menu,
             menu_cards=menu_cards(can_order, menu) if tab == "menu" else None,
-            visit=visit, orders=orders, bill=bill,
+            visit=visit, orders=orders, bill=bill, order_version=version if tab == "orders" else None,
             calls=calls, payments=payments, review=review, total=total, can_pay=can_pay, tab=tab, eta=ETA,
             request_id=secrets.token_urlsafe(18), deal_price=DEAL_PRICE, tip=tip, tip_choices=TIPS,
             tip_amount=(total * tip + 50) // 100, earned=earned,
@@ -1812,13 +1838,20 @@ def create_app(database=None, announce=False):
             active = " AND o.status IN ('Cooking','Ready')" if tab == "kitchen" else ""
             orders = [dict(row) for row in all_rows("""SELECT o.*, v.table_id, COALESCE(om.redeemed,0) AS redeemed FROM orders o
                 LEFT JOIN order_members om ON om.order_id=o.id JOIN visits v ON v.id=o.visit_id WHERE v.closed IS NULL""" + active + " ORDER BY o.id DESC")]
-            attach_details(orders, kitchen=tab == "kitchen")
-            return render_template("ops.html", tab=tab, orders=orders, dish_photos=current_menu().photos)
+            if tab == "kitchen":
+                attach_details(orders, kitchen=True)
+            version = board_version(orders, (tab, g.role, csrf_token()))
+            if unchanged(version):
+                return Response(status=204)
+            if tab == "orders":
+                attach_details(orders)
+            return render_template("ops.html", tab=tab, orders=orders, order_version=version, dish_photos=current_menu().photos)
         stamp = int(time())
         start = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         tables = all_rows("""SELECT t.*,v.id AS visit_id,v.split,
             (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status='New') AS new_orders,
-            (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status IN ('Cooking','Ready')) AS in_kitchen,
+            (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status='Cooking') AS in_kitchen,
+            (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status='Ready') AS ready_orders,
             (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status='Served') AS served_orders,
             (SELECT COUNT(*) FROM payments p WHERE p.visit_id=v.id AND p.confirmed IS NOT NULL) AS paid_parts,
             (SELECT COUNT(*) FROM calls c WHERE c.visit_id=v.id AND c.arrived IS NULL) AS waiting
@@ -1891,10 +1924,14 @@ def create_app(database=None, announce=False):
                     current = request.form.get("current")
                     if station not in STATIONS or current not in ("Queued", "Preparing"):
                         abort(400)
-                    conn.execute("UPDATE tickets SET status=?,changed=? WHERE order_id=? AND station=? AND status=?",
+                    changed = conn.execute("UPDATE tickets SET status=?,changed=? WHERE order_id=? AND station=? AND status=?",
                                  ("Preparing" if current == "Queued" else "Ready", stamp, identifier, station, current))
-                    if not one("SELECT 1 FROM tickets WHERE order_id=? AND status!='Ready'", (identifier,)):
+                    if not changed.rowcount:
+                        flash("That station ticket has changed. Review the current status.")
+                    elif not one("SELECT 1 FROM tickets WHERE order_id=? AND status!='Ready'", (identifier,)):
                         conn.execute("UPDATE orders SET status='Ready' WHERE id=?", (identifier,))
+                else:
+                    flash("This order has already changed. Review its current status.")
             elif action in ("assign", "arrive"):
                 if action == "assign":
                     conn.execute("UPDATE calls SET assigned=? WHERE id=? AND assigned IS NULL AND arrived IS NULL AND visit_id IN (SELECT id FROM visits WHERE closed IS NULL)", (stamp, identifier))

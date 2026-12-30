@@ -186,7 +186,7 @@ class TestGameRewards(unittest.TestCase):
         self.action('reward-reject',2)
         self.assertEqual(self.wallet()['balance'],20)
         html = self.staff.get(desk).text
-        self.assertIn('Approved · Cooking',html)
+        self.assertIn('Approved · Preparing',html)
         self.assertNotIn('formaction=',html)
         self.assertIn('Masala Chai (reward)', self.staff.get('/ops/kitchen').text)
         for state in ('Queued','Preparing'):
@@ -219,7 +219,7 @@ class TestGameRewards(unittest.TestCase):
             self.assertEqual(list(pool.map(submit, ['approve','reject'])), ['/ops/rewards']*2)
         html = self.staff.get('/ops/rewards').text
         self.assertNotIn('formaction=',html)
-        approved = 'Approved · Cooking' in html
+        approved = 'Approved · Preparing' in html
         self.assertNotEqual(approved, 'Refunded' in html)
         self.assertEqual(self.wallet()['balance'],20 if approved else 120)
         self.assertEqual('Masala Chai (reward)' in self.staff.get('/ops/kitchen').text,approved)

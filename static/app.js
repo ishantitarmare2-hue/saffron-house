@@ -349,6 +349,7 @@ function initializeMenu() {
       const response = await fetch(url, {cache: "no-store", signal: controller.signal});
       const data = response.status === 200 ? await response.json() : null;
       if (busy) return;
+      if (response.ok) updateOrderCount(response.headers.get("X-Active-Orders"));
       const reconnect = disconnected;
       disconnected = false;
       if (response.status === 409 || response.status === 403) {
@@ -506,42 +507,100 @@ function renderTimers() {
   });
 }
 
+function updateOrderCount(count) {
+  const icon = document.querySelector('.guest-nav a[href*="view=orders"] .nav-icon-wrap');
+  if (!icon || count === null) return;
+  let badge = icon.querySelector(".nav-badge");
+  if (!Number(count)) {
+    badge?.remove();
+    return;
+  }
+  if (!badge) {
+    badge = document.createElement("span");
+    badge.className = "nav-badge";
+    icon.append(badge);
+  }
+  badge.textContent = count;
+  badge.setAttribute("aria-label", count + " active");
+}
+
 let refreshing = false;
 let pollAfter = 0;
 let retryDelay = 0;
+function reportSync(stale) {
+  const label = document.querySelector("[data-sync-label]");
+  if (!label || stale === label.classList.contains("sync-stale")) return;
+  label.classList.toggle("sync-stale", stale);
+  label.lastChild.textContent = stale ? " Updates paused · retrying" : " Live updates";
+}
+
 async function refresh() {
   const live = document.querySelector("[data-live]");
   if (!live || refreshing || document.hidden || Date.now() < pollAfter) return;
-  const busy = () => live.querySelector("[data-editing]") || live.contains(document.activeElement);
+  const version = live.dataset.orderVersion;
+  const busy = () => live.querySelector("[data-editing]") ||
+    (!version && live.contains(document.activeElement));
   if (busy()) return;
   refreshing = true;
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  const headers = {"X-Saffron-Poll": "1"};
+  if (version) headers["X-Order-Version"] = version;
+  let retry = 0;
   try {
-    const response = await fetch(location.href, {cache: "no-store", headers: {"X-Saffron-Poll": "1"}});
+    const response = await fetch(location.href, {cache: "no-store", headers, signal: controller.signal});
     if (response.redirected && new URL(response.url).pathname === "/ops/login" &&
         document.body.classList.contains("ops-page")) {
       location.replace("/ops/login");
       return;
     }
-    if (!response.ok) {
-      retryDelay = Math.min(60000, Math.max(retryDelay * 2, 5000, Number(response.headers.get("Retry-After")) * 1000 || 0));
-      pollAfter = Date.now() + retryDelay + Math.random() * 1500;
-      return;
+    if (!response.ok || response.redirected) {
+      retry = Number(response.headers.get("Retry-After")) * 1000 || 0;
+      throw Error();
+    }
+    if (response.status !== 204) {
+      const page = new DOMParser().parseFromString(await response.text(), "text/html");
+      const next = page.querySelector("[data-live]");
+      if (document.querySelector(".guest-nav") && (!page.querySelector(".guest-nav") ||
+          live.dataset.visitId !== next?.dataset.visitId)) {
+        location.replace(location.pathname);
+        return;
+      }
+      if (!next) throw Error();
+      const count = page.querySelector('.guest-nav a[href*="view=orders"] .nav-badge');
+      updateOrderCount(count?.textContent || 0);
+      if (!busy()) {
+        // A focused button must not freeze the board or move focus to a different action.
+        const form = document.activeElement.closest("form");
+        const target = version && form && live.contains(form) && [...next.querySelectorAll("form")].find(candidate =>
+          candidate.getAttribute("action") === form.getAttribute("action") &&
+          candidate.elements.station?.value === form.elements.station?.value &&
+          candidate.elements.current?.value === form.elements.current?.value);
+        live.replaceWith(next);
+        if (target) target.querySelector("button")?.focus({preventScroll: true});
+        initializePayment();
+        renderTimers();
+      }
     }
     retryDelay = 0;
-    if (response.redirected) return;
-    const next = new DOMParser().parseFromString(await response.text(), "text/html").querySelector("[data-live]");
-    if (next && !busy()) {
-      live.replaceWith(next);
-      initializePayment();
-      renderTimers();
-    }
+    reportSync(false);
   } catch {
-    retryDelay = Math.min(60000, retryDelay * 2 || 5000);
+    reportSync(true);
+    retryDelay = Math.min(60000, Math.max(5000, retryDelay * 2, retry));
     pollAfter = Date.now() + retryDelay + Math.random() * 1500;
   } finally {
+    clearTimeout(timeout);
     refreshing = false;
   }
 }
+
+function resumeUpdates() {
+  pollAfter = 0;
+  refresh();
+}
+window.addEventListener("online", resumeUpdates);
+window.addEventListener("pageshow", event => { if (event.persisted) resumeUpdates(); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) resumeUpdates(); });
 
 document.addEventListener("click", async event => {
   const togglePwd = event.target.closest("[data-toggle-password]");
