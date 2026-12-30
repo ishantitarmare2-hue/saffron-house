@@ -31,6 +31,7 @@ public class DiningActivity extends Activity {
 
     private static final int PICK_DISH_PHOTO = 1313;
     private android.webkit.ValueCallback<android.net.Uri[]> pendingPhoto;
+    private final StaffDownloads downloads = new StaffDownloads();
     private WebView browser;
     private String origin;
     private boolean showingError;
@@ -70,6 +71,12 @@ public class DiningActivity extends Activity {
         browser.getSettings().setAllowFileAccess(false);
         browser.getSettings().setAllowContentAccess(false);
         browser.setWebViewClient(new WebViewClient() {
+            @Override public void onPageFinished(WebView view, String url) {
+                if (StaffDownloads.allowed(origin, url) && url.equals(view.getUrl())) {
+                    view.evaluateJavascript(StaffDownloads.SCRIPT, null);
+                }
+            }
+
             @Override public void onPageCommitVisible(WebView view, String url) {
                 // Includes the dashboard after verification and login after sign-out.
                 if (url != null && url.startsWith(origin + "/ops/")) persistCookies();
@@ -111,6 +118,12 @@ public class DiningActivity extends Activity {
 
             @Override public boolean onJsPrompt(WebView view, String url, String message,
                     String value, android.webkit.JsPromptResult result) {
+                if (message != null && message.startsWith("saffron-save:")) {
+                    boolean saved = StaffDownloads.allowed(origin, url) && url.equals(view.getUrl())
+                        && downloads.begin(DiningActivity.this, url, message.substring(13), value);
+                    result.confirm(saved ? "ok" : "");
+                    return true;
+                }
                 if (!url.startsWith(origin + "/ops/") || !"saffron-print".equals(message)) return false;
                 result.confirm("");
                 PrintManager printer = (PrintManager) getSystemService(PRINT_SERVICE);
@@ -147,6 +160,10 @@ public class DiningActivity extends Activity {
 
     @Override protected void onActivityResult(int request, int result, android.content.Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == StaffDownloads.SAVE) {
+            downloads.finish(this, result, data);
+            return;
+        }
         if (request == PICK_DISH_PHOTO && pendingPhoto != null) {
             android.net.Uri uri = result == RESULT_OK && data != null ? data.getData() : null;
             boolean allowed = uri != null && "content".equals(uri.getScheme())
