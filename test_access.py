@@ -88,13 +88,13 @@ class AccessTests(TestCase):
             "chef":{"kitchen","password"}
         }.items():
             c = self.staff_login(role)
-            for page in ("floor","orders","kitchen","payments","accounts","menu","customers","password","rewards","tables"):
+            for page in ("floor","orders","kitchen","payments","accounts","menu","customers","password","rewards","tables","analytics"):
                 response = c.get("/ops/"+page)
                 self.assertEqual(response.status_code,200 if page in pages else 403,(role,page))
                 if page in pages:
                     self.assertNotIn('href="/ops/accounts"',response.text)
                     self.assertNotIn('href="/ops/customers"',response.text)
-            for path in ("accounts","customers/export.xlsx","tables/wifi","sign-out-others"):
+            for path in ("accounts","customers/export.xlsx","analytics/export.xlsx","tables/wifi","sign-out-others"):
                 self.assertEqual(c.post("/ops/"+path,data=dict(csrf=self.csrf(c))).status_code,403)
             if role != "manager":
                 for path in ("menu","action/reward-approve/1","action/reward-reject/1"):

@@ -3,7 +3,7 @@
 {% block title %}{{ tab|title }} · Saffron House Operations{% endblock %}
 {% block body_class %}ops-page{% endblock %}
 {% block content %}
-{% set section_title = {'accounts':'Staff accounts','menu':'Menu management','customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
+{% set section_title = {'analytics':'Sales analytics','accounts':'Staff accounts','menu':'Menu management','customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
 <div class="ops-shell">
   <aside class="sidebar">
     <div class="sidebar-brand-card">
@@ -17,7 +17,7 @@
 
     <nav id="staff-nav" aria-label="Staff navigation">
       <p class="sidebar-section-label">Workspace</p>
-      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('menu','Menu management','menu'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('accounts','Staff accounts','users'),('password','Change password','lock')] if key in g.staff_pages %}
+      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('analytics','Sales analytics','analytics'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('menu','Menu management','menu'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('accounts','Staff accounts','users'),('password','Change password','lock')] if key in g.staff_pages %}
       <a href="/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
         <span class="sidebar-icon-well">{{ icon(ico, 'icon sidebar-icon') }}</span>
         <span>{{ label }}</span>
@@ -59,8 +59,16 @@
       </div>
       <div class="ops-heading-actions">
         <a class="button primary" href="{{ url_for('customers') }}">{{ icon('menu') }}<span>Customer ordering</span></a>
-        {% if tab not in ('tables','password','customers','menu','accounts') %}
+        {% if tab not in ('tables','password','customers','menu','accounts','analytics') %}
         <span class="live-label" data-sync-label><i aria-hidden="true"></i> Live updates</span>
+        {% elif tab == 'analytics' %}
+        <form method="post" action="{{ url_for('analytics_export') }}">
+          {{ csrf() }}
+          <input type="hidden" name="period" value="{{ 'all' if period == 'all' else 'custom' }}">
+          <input type="hidden" name="start" value="{{ start }}">
+          <input type="hidden" name="end" value="{{ end }}">
+          <button class="button outline" id="export-sales">Export Excel</button>
+        </form>
         {% elif guest_origin %}
         <button type="button" class="button outline" data-print>{{ icon('print') }}<span>Print cards</span></button>
         {% endif %}
@@ -69,7 +77,9 @@
 
     {{ alerts() }}
 
-    {% if tab == 'accounts' %}
+    {% if tab == 'analytics' %}
+    {% include 'analytics.html' %}
+    {% elif tab == 'accounts' %}
     {% include 'accounts.html' %}
     {% elif tab == 'menu' %}
     {% include 'manage_menu.html' %}

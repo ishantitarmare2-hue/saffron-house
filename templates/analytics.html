@@ -1,0 +1,85 @@
+<div class="insights">
+  <p role="alert" id="export-error" class="notice" hidden>Could not download the report. Refresh the page and try again.</p>
+  <form class="report-filter" id="customer-filters" method="get">
+    <label>Reporting period
+      <select name="period">{% for key, label in periods.items() %}
+        <option value="{{ key }}" {% if period == key %}selected{% endif %}>{{ label }}</option>
+      {% endfor %}</select>
+    </label>
+    <div id="custom-dates">
+      <label>From<input name="start" type="date" min="1970-01-01" value="{{ start }}"></label>
+      <label>Through<input name="end" type="date" value="{{ end }}"></label>
+    </div>
+    <button class="button primary">Update report</button>
+    <small>{{ 'All dates' if period == 'all' else start.strftime('%d %b %Y') if start == end else start.strftime('%d %b %Y') ~ ' – ' ~ end.strftime('%d %b %Y') }}<br>As of {{ snapshot }} IST</small>
+  </form>
+  <section class="totals" aria-label="Summary">
+    <article><p>Collected</p><strong>{{ report.collected|money }}</strong>
+      <small>{{ report.payments }} confirmed payments</small></article>
+    <article><p>Average bill</p><strong>{{ ('₹%.2f'|format(report.average)) if report.bills else '—' }}</strong>
+      <small>{{ report.bills }} fully paid {{ 'bill' if report.bills == 1 else 'bills' }}</small></article>
+    <article><p>Orders received</p><strong>{{ report.placed }}</strong>
+      <small>{{ report.served }} served · {{ report.declined }} declined</small></article>
+    <article><p>Card discounts</p><strong>{{ report.discounts|money }}</strong>
+      <small>On confirmed payments</small></article>
+  </section>
+  <div class="report-grid">
+    <section class="panel">
+      <p class="eyebrow">Confirmed payments</p>
+      <h2>Collections over time</h2>
+      {% if report.series %}
+      <div class="plot-tools">
+        <label>Chart method
+          <select id="chart-method">
+            <option value="">All payments</option>
+            {% for method, amount in report.methods %}<option>{{ method }}</option>{% endfor %}
+          </select>
+        </label>
+        <output id="plot-value" aria-live="polite">{{ report.peak.label }} · {{ report.peak.amount|money }}</output>
+      </div>
+      <div class="plot" role="group" aria-label="Collections by time. Use the arrow keys to explore.">
+      {% for point in report.series %}
+        {% set height = 100 * point.amount / (report.peak.amount or 1) %}
+        <button type="button" data-point='{{ point|tojson }}' aria-label="{{ point.label }} · {{ point.amount|money }}">
+          <svg viewBox="0 0 10 100" preserveAspectRatio="none" aria-hidden="true">
+            <rect width="10" y="{{ 100 - height }}" height="{{ height }}" rx="1"></rect>
+          </svg>
+        </button>
+      {% endfor %}
+      </div>
+      <div class="plot-axis"><small>{{ report.series[0].label }}</small><small>{{ report.series[-1].label }}</small></div>
+      <details><summary>View exact amounts · all methods</summary>
+        {% for point in report.series %}<div class="report-line"><span>{{ point.label }}</span><b>{{ point.amount|money }}</b></div>{% endfor %}
+      </details>
+      {% else %}<p class="quiet">No confirmed payments in this period.</p>{% endif %}
+      <p class="report-caption">Select a bar to see its value. Includes tips and deducts card discounts. Pending payments are excluded.</p>
+    </section>
+    <section class="panel">
+      <p class="eyebrow">Share of collections</p><h2>Payment methods</h2>
+      {% for method, amount in report.methods %}
+      <button type="button" class="method" data-method="{{ method }}" aria-pressed="false">
+        <span class="method-name">{{ method }} <small>· {{ report.method_counts[method] }} paid</small></span>
+        <b>{{ amount|money }} · {{ (100 * amount / (report.collected or 1))|round|int }}%</b>
+        <progress value="{{ amount }}" max="{{ report.collected or 1 }}" aria-label="{{ method }} share"></progress>
+      </button>
+      {% else %}<p class="quiet">Payment methods appear after staff confirm a payment.</p>{% endfor %}
+      {% if report.methods %}<p class="report-caption">Select a method to see its trend. Select it again to show all payments.</p>{% endif %}
+      <div class="rating-strip"><span>Food rating</span><strong>{{ '%.1f'|format(report.rating) if report.reviews else '—' }} / 5</strong><small>{{ report.reviews }} {{ 'review' if report.reviews == 1 else 'reviews' }}</small></div>
+    </section>
+    <section class="panel">
+      <p class="eyebrow">By quantity served</p><h2>Top dishes</h2>
+      {% for dish in report.dishes %}
+      <div class="report-line"><span><b>{{ loop.index }}.</b> {{ dish.name }}</span>
+        <span>× {{ dish.qty }}</span><b>{{ dish.value|money }}</b></div>
+      {% else %}<p class="quiet">No priced dishes served for orders placed in this period.</p>{% endfor %}
+      <p class="report-caption">Item totals before discounts and tips. Complimentary dishes are excluded.</p>
+    </section>
+    <section class="panel">
+      <p class="eyebrow">By time placed</p><h2>Order progress</h2>
+      {% for stage, count in report.orders %}
+      <div class="report-line"><span><i class="col-dot {{ stage|lower|replace(' ','-') }}"></i>{{ stage }}</span><b>{{ count }}</b></div>
+      {% endfor %}
+    </section>
+  </div>
+  <small>Average bill counts fully paid visits by final payment date. All dates use India Standard Time. Payments use confirmation time, orders use placement time and ratings use review time.</small>
+</div>

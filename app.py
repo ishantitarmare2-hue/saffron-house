@@ -1,6 +1,7 @@
 import os
 import hmac
 import catalog
+import business_report
 import staff_security
 import secrets
 from hashlib import sha256
@@ -1692,12 +1693,13 @@ def create_app(database=None, announce=False):
                 UNION ALL SELECT visit_id,'','','',stars,note,created FROM reviews
             ) r JOIN visits v ON v.id=r.visit_id """
     customer_sort = " ORDER BY stamp DESC,r.visit_id DESC,r.member_id"
-    india = timezone(timedelta(hours=5, minutes=30))
+    india = business_report.INDIA
     periods = {"all": "All dates", "today": "Today", "week": "This week",
                "month": "This month", "custom": "Custom date range"}
 
-    def customer_dates():
-        period = request.form.get("period", "all")
+    def report_dates(filters=None, default="all"):
+        filters = request.form if filters is None else filters
+        period = filters.get("period", default)
         today = datetime.fromtimestamp(time(), india).replace(hour=0, minute=0, second=0, microsecond=0)
         start = end = today
         if period == "week":
@@ -1706,7 +1708,7 @@ def create_app(database=None, announce=False):
             start = today.replace(day=1)
         elif period == "custom":
             try:
-                start, end = (datetime.strptime(request.form.get(key, ""), "%Y-%m-%d").replace(tzinfo=india)
+                start, end = (datetime.strptime(filters.get(key, ""), "%Y-%m-%d").replace(tzinfo=india)
                               for key in ("start", "end"))
             except ValueError:
                 abort(400, "Choose both a start and end date.")
@@ -1718,6 +1720,25 @@ def create_app(database=None, announce=False):
         bounds = () if period == "all" else (int(start.timestamp()), int((end + timedelta(days=1)).timestamp()))
         return period, start.date(), end.date(), bounds
 
+    @app.get("/ops/analytics")
+    def analytics():
+        period, start, end, bounds = report_dates(request.args, "month")
+        results = business_report.report(all_rows, bounds)
+        close_db(None)
+        return render_template("ops.html", tab="analytics", report=results, period=period,
+                               periods=periods, start=start, end=end,
+                               snapshot=datetime.fromtimestamp(time(), india).strftime("%d %b %Y · %H:%M"))
+
+    @app.post("/ops/analytics/export.xlsx")
+    def analytics_export():
+        period, start, end, bounds = report_dates(default="month")
+        results = business_report.report(all_rows, bounds)
+        close_db(None)
+        dates = "All-dates" if period == "all" else f"{start}_to_{end}"
+        return send_file(business_report.workbook(results, dates), as_attachment=True,
+                         download_name=f"Saffron-House-Sales-{dates}.xlsx",
+                         mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
     def customer_query(bounds):
         if bounds:
             return customer_rows + "WHERE r.stamp >= ? AND r.stamp < ?"
@@ -1725,7 +1746,7 @@ def create_app(database=None, announce=False):
 
     @app.route("/ops/customers", methods=["GET", "POST"])
     def customer_desk():
-        period, start, end, bounds = customer_dates()
+        period, start, end, bounds = report_dates()
         # POST keeps name and mobile searches out of URLs and access logs.
         term = request.form.get("search", "").strip()[:60]
         page = max(1, min(request.form.get("page", 1, type=int), 1000000))
@@ -1757,7 +1778,7 @@ def create_app(database=None, announce=False):
         from xlsxwriter import Workbook
 
         label = "Customers"
-        period, start, end, bounds = customer_dates()
+        period, start, end, bounds = report_dates()
         suffix = f"All-{end}" if period == "all" else str(start) if start == end else f"{start}_to_{end}"
         filename = f"Saffron-House-{label}-{suffix}.xlsx"
         output = TemporaryFile()

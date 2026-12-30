@@ -26,12 +26,13 @@ CREATE INDEX IF NOT EXISTS access_expiry ON access_events(stamp);
 ROLES = ("manager", "waiter", "chef")
 SERVICE = {"floor", "orders", "payments"}
 PAGES = {
-    "owner": SERVICE | {"menu", "kitchen", "rewards", "customers", "tables", "accounts", "password"},
+    "owner": SERVICE | {"analytics", "menu", "kitchen", "rewards", "customers", "tables", "accounts", "password"},
     "manager": SERVICE | {"menu", "kitchen", "rewards", "tables", "password"},
     "waiter": SERVICE | {"password"},
     "chef": {"kitchen", "password"},
 }
 ENDPOINTS = {
+    "analytics":"analytics", "analytics_export":"analytics",
     "manage_menu":"menu", "save_menu":"menu", "payment_desk":"payments", "receipt":"payments",
     "customer_desk":"customers", "customer_export":"customers", "reward_desk":"rewards",
     "table_qr":"tables", "guest_wifi_qr":"tables", "change_password":"password", "accounts":"accounts",
