@@ -38,10 +38,42 @@ function initializeMenu() {
       sessionStorage.setItem(storageKey, JSON.stringify({visit: guest.dataset.visit, lines}));
     } catch {}
   }
+  const refine = byId("menu-refine");
+  const exclusions = new Set();
+  const dishCount = n => n + (n === 1 ? " dish" : " dishes");
+  function conflicts(article) {
+    if (!exclusions.size) return false;
+    return !article || (article.dataset.allergens ?? "unknown").split(" ")
+      .some(tag => tag === "unknown" || exclusions.has(tag));
+  }
+  function flagged(line) {
+    return conflicts(articles.get(line.id)) || (line.deal && conflicts(articles.get(5)));
+  }
+  function normalize(value) {
+    return value.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "")
+      .replace(/\bnon[\s-]*veg(?:etarian)?\b/g, "nonveg").replace(/\bvegetarian\b/g, "veg")
+      .replace(/\bbiriyani\b/g, "biryani").replace(/\bdaal\b/g, "dal")
+      .replace(/[\s.,&/()'’–-]+/g, " ").trim();
+  }
+
   function filter() {
     let visible = 0;
     const diet = document.querySelector('input[name="diet"]:checked').value;
-    const terms = search.value.toLowerCase().split(/[\s-]+/).filter(Boolean);
+    const terms = normalize(search.value).split(" ").filter(Boolean);
+    const selected = [...refine.querySelectorAll("input:checked")];
+    const heat = new Set();
+    exclusions.clear();
+    for (const input of selected) (input.name === "heat" ? heat : exclusions).add(input.value);
+    const lassi = document.querySelector('.dish[data-key="5"]');
+    const deal = document.querySelector(".dish-badge-deal");
+    if (deal) deal.hidden = conflicts(lassi);
+    const cover = document.querySelector(".cover-plate");
+    if (cover) {
+      const featured = document.querySelector('.dish[data-key="44"]');
+      cover.hidden = !featured?.querySelector("[data-dish]") || conflicts(featured) ||
+        (diet !== "All dishes" && featured.dataset.diet !== diet) ||
+        (heat.size > 0 && !heat.has(featured.dataset.spice));
+    }
     if (searchClear) searchClear.hidden = search.value.length === 0;
     mainFilters.hidden = category !== "Mains";
     if (dessertFilters) dessertFilters.hidden = category !== "Desserts & Ice Cream";
@@ -51,13 +83,48 @@ function initializeMenu() {
         (category === "Mains" && mainSection !== "All" && dish.dataset.section !== mainSection) ||
         (category === "Desserts & Ice Cream" && dessertSection !== "All" && dish.dataset.section !== dessertSection) ||
         (category === "Drinks" && drinkSection !== "All" && dish.dataset.section !== drinkSection);
-      dish.hidden = outsideSection || (diet !== "All dishes" && dish.dataset.diet !== diet) || (category !== "All" && dish.dataset.category !== category) || !terms.every(term => dish.dataset.search.includes(term));
+      const text = normalize(dish.dataset.search);
+      const matches = terms.every(term => {
+        if (term === "veg" || term === "nonveg") return normalize(dish.dataset.diet) === term;
+        if (["mild", "medium", "hot"].includes(term)) {
+          return dish.dataset.spice.toLowerCase() === term ||
+            (terms.length > 1 && normalize(dish.querySelector("h3").textContent).split(" ").includes(term));
+        }
+        return text.includes(term);
+      });
+      dish.hidden = outsideSection || (diet !== "All dishes" && dish.dataset.diet !== diet) ||
+        (category !== "All" && dish.dataset.category !== category) || !matches ||
+        (heat.size > 0 && !heat.has(dish.dataset.spice)) || conflicts(dish);
+      dish.querySelector(".dish-declaration").hidden = exclusions.size === 0;
       if (!dish.hidden) visible++;
     });
     document.querySelectorAll(".menu-group").forEach(group => {
-      group.hidden = !group.querySelector(".dish:not([hidden])");
+      const count = group.querySelectorAll(".dish:not([hidden])").length;
+      group.hidden = !count;
+      group.querySelector(".section-count").textContent = dishCount(count);
     });
     byId("empty-menu").hidden = visible !== 0;
+    byId("dish-count").textContent = dishCount(visible);
+    byId("show-dishes").textContent = visible ? "Show " + dishCount(visible) : "No matches";
+    byId("filter-count").hidden = !selected.length;
+    byId("filter-count").textContent = selected.length;
+    document.querySelector(".refine-results [data-reset-menu]").hidden =
+      !selected.length && !search.value && diet === "All dishes" && category === "All";
+    const applied = byId("applied-filters");
+    applied.hidden = !selected.length || refine.open;
+    applied.replaceChildren(...selected.map(input => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      const label = (input.name === "exclude" ? "Exclude " : "") + input.parentElement.textContent.trim();
+      chip.textContent = label + " ×";
+      chip.setAttribute("aria-label", "Remove filter " + label);
+      chip.onclick = () => {
+        input.checked = false;
+        filter();
+        refine.querySelector("summary").focus({preventScroll: true});
+      };
+      return chip;
+    }));
   }
   document.querySelector(".diet-filter").addEventListener("change", filter);
   search.addEventListener("input", filter);
@@ -68,6 +135,30 @@ function initializeMenu() {
       search.focus();
     });
   }
+  refine.addEventListener("toggle", () => {
+    byId("applied-filters").hidden = refine.open || !refine.querySelector(":checked");
+  });
+  refine.addEventListener("change", filter);
+  byId("show-dishes").addEventListener("click", () => {
+    refine.open = false;
+    refine.querySelector("summary").focus();
+  });
+  document.querySelectorAll("[data-reset-menu]").forEach(button => button.addEventListener("click", () => {
+    search.value = "";
+    document.querySelector('[name="diet"][value="All dishes"]').checked = true;
+    refine.querySelectorAll("input").forEach(input => input.checked = false);
+    refine.open = false;
+    category = mainSection = drinkSection = dessertSection = "All";
+    document.querySelectorAll(".menu-controls .chips").forEach(tray => {
+      tray.querySelectorAll(".chip").forEach((chip, index) => {
+        chip.classList.toggle("selected", index === 0);
+        chip.setAttribute("aria-pressed", index === 0);
+      });
+      tray.scrollLeft = 0;
+    });
+    filter();
+    search.focus();
+  }));
   filter();
   document.querySelectorAll(".chips [data-category], [data-main-filter], [data-dessert-filter], [data-drink-filter]").forEach(chip => {
     chip.addEventListener("click", () => {
@@ -172,7 +263,7 @@ function initializeMenu() {
     size.replaceChildren(...(current[9] ? ["Full", "Half"] : ["Regular"]).map(value => new Option(value)));
     if (line) size.value = line.size;
     mealDeal.checked = line?.deal ?? false;
-    byId("dish-deal-option").hidden = current[0] !== 1 || guest.dataset.deal !== "1";
+    byId("dish-deal-option").hidden = current[0] !== 1 || guest.dataset.deal !== "1" || (!mealDeal.checked && conflicts(articles.get(5)));
     qty.value = line?.qty ?? 1;
     byId("dish-notes").value = line?.notes ?? "";
     showPrice();
@@ -239,6 +330,7 @@ function initializeMenu() {
       stepper.querySelector("[data-minus]").disabled = quantity === 0;
       stepper.querySelector("[data-plus]").disabled = lines.length >= 30 && !(matches.at(-1)?.qty < 20);
     }
+    byId("basket-allergy").hidden = !lines.some(flagged);
     const container = byId("basket-lines");
     container.replaceChildren(...lines.map((line, index) => {
       const row = byId("basket-row").content.firstElementChild.cloneNode(true);
@@ -251,6 +343,12 @@ function initializeMenu() {
         flag.className = "cart-warning";
         flag.textContent = line.blocked || line.review;
         row.querySelector(".basket-copy").append(flag);
+      }
+      if (flagged(line)) {
+        const warning = document.createElement("strong");
+        warning.className = "cart-warning";
+        warning.textContent = "Check allergens with staff";
+        row.querySelector(".basket-copy").append(warning);
       }
       const options = [line.size, line.spice, line.deal ? "+ Mango Lassi" : "", line.notes].filter(Boolean).join(" · ");
       const selection = line.name + ", " + options;
@@ -312,12 +410,9 @@ function initializeMenu() {
     renderBasket();
     const cover = document.querySelector(".cover-plate");
     const featured = articles.get(44);
-    if (cover) {
-      cover.hidden = !featured?.querySelector("[data-dish]");
-      if (!cover.hidden) {
-        cover.querySelector("img").src = featured.querySelector("img").src;
-        cover.querySelector("figcaption").textContent = featured.querySelector("h3").textContent;
-      }
+    if (cover && featured?.querySelector("[data-dish]")) {
+      cover.querySelector("img").src = featured.querySelector("img").src;
+      cover.querySelector("figcaption").textContent = featured.querySelector("h3").textContent;
     }
     if (dishDialog.open) {
       const fresh = findCard(current[0]);
@@ -328,7 +423,7 @@ function initializeMenu() {
         node.hidden = false;
         node.textContent = current[1] + " changed. Please review the menu and select again.";
       } else {
-        byId("dish-deal-option").hidden = current[0] !== 1 || !data.deal;
+        byId("dish-deal-option").hidden = current[0] !== 1 || !data.deal || (!mealDeal.checked && conflicts(articles.get(5)));
       }
     }
   }
@@ -376,6 +471,7 @@ function initializeMenu() {
   window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
   schedule();
   if (basket) basket.addEventListener("click", () => {
+    renderBasket();
     basketDialog.showModal();
     sync();
   });

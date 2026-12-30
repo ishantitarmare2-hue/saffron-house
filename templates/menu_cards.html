@@ -7,7 +7,7 @@
     </div>
     <div class="menu-list">
     {% for id,dish in dishes.items() %}
-    <article class="dish" data-key="{{ id }}" data-revision="{{ catalog.revision[id] }}" data-diet="{{ dish[9] }}" data-category="{{ dish[1] }}" data-section="{{ section }}" data-search="{{ (dish[0] ~ ' ' ~ dish[2] ~ ' ' ~ dish[1] ~ ' ' ~ section)|lower }}">
+    <article class="dish" data-key="{{ id }}" data-revision="{{ catalog.revision[id] }}" data-diet="{{ dish[9] }}" data-spice="{{ dish[5] }}" data-allergens="{{ catalog.tags(dish[4]) }}" data-category="{{ dish[1] }}" data-section="{{ section }}" data-search="{{ (dish[0] ~ ' ' ~ dish[2] ~ ' ' ~ dish[1] ~ ' ' ~ section)|lower }}">
       <div class="dish-media">
         <img class="dish-photo" src="{{ photo_url(dish[7]) }}" alt="{{ dish[0] }}" width="320" height="200" loading="lazy">
         <span class="dish-badge-diet">{{ diet_mark(dish[9]) }}</span>
@@ -20,6 +20,7 @@
         </div>
         <h3>{{ dish[0] }}</h3>
         <p>{{ dish[2] }}</p>
+        <small class="dish-declaration" hidden>Allergen notes · {{ dish[4] }}</small>
       </div>
       <div class="dish-footer">
         <div class="dish-price-block">

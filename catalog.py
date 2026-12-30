@@ -1,5 +1,6 @@
 """Durable menu overrides. Original dishes remain the baseline across releases."""
 import json
+import re
 from hashlib import sha256
 from io import BytesIO
 from functools import lru_cache
@@ -38,7 +39,50 @@ def photo_url(key):
     return url_for("static", filename="dishes/" + key + ".webp")
 
 
+# Only recognized declarations can pass an exclusion filter. Keep free-text
+# notes visible to staff and guests without guessing what an unknown phrase means.
+ALLERGEN_GROUPS = {
+    "milk": ("Milk / dairy", "milk dairy ghee paneer yoghurt yogurt butter cream cheese lactose curd"),
+    "wheat": ("Wheat / gluten", "wheat gluten barley rye maida atta"),
+    "nuts": ("Tree nuts", "nut nuts cashew cashews pistachio pistachios almond almonds walnut walnuts hazelnut hazelnuts pecan pecans"),
+    "peanut": ("Peanuts", "peanut peanuts groundnut groundnuts"),
+    "egg": ("Egg", "egg eggs"),
+    "soy": ("Soy", "soy soya soybean soybeans tofu"),
+    "fish": ("Fish", "fish"),
+    "shellfish": ("Shellfish", "shellfish crustacean crustaceans prawn prawns shrimp crab lobster molluscs"),
+    "sesame": ("Sesame", "sesame til"),
+    "mustard": ("Mustard", "mustard"),
+    "coconut": ("Coconut", "coconut"),
+    "lentils": ("Lentils", "lentil lentils dal"),
+    "chickpeas": ("Chickpeas", "chickpea chickpeas chana besan"),
+    "legumes": ("Legumes", "legume legumes pulses"),
+    "rice": ("Rice", "rice"),
+}
+_ALIASES = {word: key for key, (_, words) in ALLERGEN_GROUPS.items() for word in words.split()}
+
+
+def allergen_tags(declaration):
+    text = declaration.strip().casefold()
+    if text == "none":
+        return ""
+    tokens = re.findall(r"\w+", text.replace("tree nuts", "nuts").replace("tree nut", "nut"))
+    tags = {_ALIASES.get(token, "unknown") for token in tokens if token not in {"and", "contains"}}
+    if not tags or text.startswith(("ask ", "check ")):
+        return "unknown"
+    # A generic "nuts" entry does not distinguish peanuts from tree nuts.
+    if {"nut", "nuts"}.intersection(tokens) and "tree nut" not in text:
+        tags.add("peanut")
+    if "legumes" in tags:
+        tags.update(("soy", "peanut", "chickpeas", "lentils"))
+    elif tags.intersection(("soy", "peanut", "chickpeas", "lentils")):
+        tags.add("legumes")
+    return " ".join(sorted(tags))
+
+
 class Catalog:
+    allergens = ALLERGEN_GROUPS
+    tags = staticmethod(allergen_tags)
+
     def __init__(self, defaults, sections, rows, rewards):
         self.dishes = dict(defaults)
         self.state = dict.fromkeys(defaults, "available")

@@ -8,6 +8,7 @@ from io import BytesIO
 
 from PIL import Image
 import test_security
+from catalog import allergen_tags
 
 
 class MenuTests(unittest.TestCase):
@@ -37,6 +38,33 @@ class MenuTests(unittest.TestCase):
             csrf=self.csrf(self.guest), visit="1", guests=1, request_id=secrets.token_urlsafe(),
             guest_name="Guest", mobile="9000000001", cart=json.dumps([
                 dict(id=key, qty=1, size="Regular", spice="Mild", unit=price)])))
+
+    def test_allergen_labels(self):
+        for text, expected in [
+            ("Milk (ghee), lentils", {"milk", "legumes", "lentils"}),
+            ("WHEAT, Cashews & almonds", {"wheat", "nuts"}),
+            ("Crustaceans (prawns), milk", {"shellfish", "milk"}),
+            ("Nuts", {"nuts", "peanut", "legumes"}), ("Tree nuts", {"nuts"}),
+            ("Coconut", {"coconut"}), ("Peanuts", {"peanut", "legumes"}),
+            ("None", set()), ("Ask staff", {"unknown"}), ("", {"unknown"}),
+            ("Milk, secret blend", {"milk", "unknown"}),
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(set(allergen_tags(text).split()), expected)
+
+    def test_filter_metadata(self):
+        self.start()
+        public = self.app.test_client().get(self.path).text
+        self.assertIn('id="menu-refine"', public)
+        self.assertEqual(public.count('data-allergens='), public.count('<article class="dish"'))
+        self.assertIn('data-allergens="unknown"', public)
+        self.assertIn('data-spice="Hot"', public)
+        self.assertIn('data-diet="Non-veg"', public)
+        self.save(1, allergens="Soy, egg", spice="Hot")
+        cards = self.guest.get(self.path + "?menu_since=0&seat=seating-0&access=order").json["cards"]
+        self.assertRegex(cards, r'data-key="1"[^>]*data-spice="Hot" data-allergens="egg legumes soy"')
+        self.change(1, 1, "sold")
+        self.assertRegex(self.guest.get(self.path).text, r'data-key="1"[^>]*data-allergens="egg legumes soy"')
 
     def test_manage(self):
         self.start()

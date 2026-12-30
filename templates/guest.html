@@ -81,7 +81,7 @@
     <div class="controls-top-row">
       <label class="search">
         {{ icon('search', 'icon search-icon') }}
-        <input id="dish-search" type="search" placeholder="Search curries, biryani, drinks, ice cream..." aria-label="Search dishes">
+        <input id="dish-search" type="search" placeholder="Search dishes, ingredients or spice…" aria-label="Search dishes">
         <button type="button" id="dish-search-clear" class="search-clear" aria-label="Clear search" hidden>{{ icon('close') }}</button>
       </label>
 
@@ -126,6 +126,32 @@
       <button type="button" class="chip sub-chip{{ ' selected' if loop.first else '' }}" data-drink-filter="{{ section }}" aria-pressed="{{ 'true' if loop.first else 'false' }}">{{ label }}</button>
       {% endfor %}
     </div>
+    <div class="refine-row">
+      <details id="menu-refine">
+        <summary>Spice &amp; allergens <span id="filter-count" hidden></span></summary>
+        <div class="refine-body">
+          <fieldset>
+            <legend>Spice level <small>Choose one or more</small></legend>
+            {% for spice in ('Mild', 'Medium', 'Hot') %}
+            <label><input type="checkbox" name="heat" value="{{ spice }}">{{ spice }}</label>
+            {% endfor %}
+          </fieldset>
+          <fieldset>
+            <legend>Exclude allergens</legend>
+            {% for key, group in catalog.allergens.items() %}
+            <label><input type="checkbox" name="exclude" value="{{ key }}">{{ group[0] }}</label>
+            {% endfor %}
+          </fieldset>
+          <p>Exclusions hide dishes with matching or unclear allergen notes. They don’t change your cart. Confirm ingredients and cross-contact with staff before ordering.</p>
+          <button type="button" id="show-dishes" class="button primary compact">Show dishes</button>
+        </div>
+      </details>
+      <div class="refine-results">
+        <output id="dish-count" aria-live="polite"></output>
+        <button type="button" class="text-button" data-reset-menu hidden>Clear all</button>
+      </div>
+    </div>
+    <div id="applied-filters" hidden></div>
   </div>
 
   <p class="notice sync-message" role="status" hidden></p>
@@ -133,7 +159,8 @@
 
   <section id="empty-menu" class="panel empty" hidden>
     <h2>No matching dishes</h2>
-    <p>Try clearing your search or switching category and dietary filters.</p>
+    <p>Try a shorter search or remove a filter.</p>
+    <button type="button" class="button outline compact" data-reset-menu>Clear all filters</button>
   </section>
 
   <a class="photo-credits" href="{{ url_for('static',filename='dishes/credits.html') }}">Menu photo credits</a>
@@ -190,6 +217,7 @@
         <h2 id="basket-title">Your order</h2>
         <p class="notice sync-message" role="status" hidden></p>
         <p class="notice" id="order-error" role="alert" hidden></p>
+        <p class="notice" id="basket-allergy" hidden>Some selections match your exclusions or have unclear allergen notes. Check the flagged items with staff before ordering.</p>
         <div id="basket-lines"></div>
         <template id="basket-row">
           <div class="line basket-row">
