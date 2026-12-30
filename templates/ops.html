@@ -431,10 +431,10 @@
     </details>
     {% endif %}
     {% if guest_origin %}
-    <p class="muted qr-intro">Guest menu address: <strong>{{ guest_origin }}</strong>. Print these table cards and place one at each dining table. Scan with a guest phone on the same network before service.</p>
+    <p class="muted qr-intro">Each card opens its own table. Guests still need a one-time code from the floor overview to order. Print a card or download its menu QR as a PNG.</p>
     <div class="qr-grid">
       {% for table in tables %}
-      <article class="panel qr-card">
+      <article class="panel qr-card" data-table="{{ table.id }}">
         <div class="qr-card-head">
           <img class="brand-mark small" src="{{ url_for('static', filename='saffron-house.svg', v='07') }}" alt="">
           <div>
@@ -452,26 +452,28 @@
           </dl>
         </section>
         {% endif %}
-        <h3>{{ '2. ' if wifi else '' }}Scan to order</h3>
-        {% if links[table.id]|length <= 106 %}
+        <h3>{{ '2. ' if wifi else '' }}Scan for the menu</h3>
         <div class="qr-frame">
-          <img width="160" height="160" alt="Menu QR for table {{ table.id }}" src="{{ url_for('table_qr', identifier=table.id) }}">
+          <img width="230" height="230" alt="Menu QR for table {{ table.id }}" src="{{ url_for('table_qr', identifier=table.id, image_format='svg') }}">
         </div>
-        {% else %}
-        <p class="notice">Use a shorter public URL to print this QR code.</p>
-        {% endif %}
-        {% set short_link = guest_origin ~ url_for('customers', table_id=table.id) %}
+        {% set short_link = links[table.id] %}
         <p class="card-menu-link">Or type this menu link<br><a href="{{ short_link }}">{{ short_link }}</a></p>
+        <p class="qr-hint">Ask your server for a one-time code to order.</p>
+        <div class="qr-feedback" role="status" hidden>
+          <span>QR image unavailable. Check your connection.</span>
+          <button type="button" class="text-button" data-retry-qr>Retry</button>
+        </div>
         <div class="actions">
           <button type="button" class="button primary compact" data-print-card aria-label="Print card for table {{ '%02d'|format(table.id) }}">{{ icon('print') }}<span>Print card</span></button>
-          <a class="button outline compact" href="{{ links[table.id] }}">Open menu</a>
+          <a class="button outline compact" href="{{ url_for('table_qr', identifier=table.id, image_format='png') }}" download aria-label="Download menu QR for table {{ table.id }}">Download PNG</a>
+          <a class="button outline compact" href="{{ short_link }}">Open menu</a>
           <button type="button" class="button outline compact" data-copy="{{ short_link }}">{{ icon('copy') }}<span>Copy link</span></button>
         </div>
       </article>
       {% endfor %}
     </div>
     {% else %}
-    <p class="notice">Connect the restaurant computer to Wi-Fi, then refresh this page to generate table cards.</p>
+    <p class="notice">Check the configured public menu address or connect to the restaurant network, then reload this page.</p>
     {% endif %}
     {% endif %}
   </main>

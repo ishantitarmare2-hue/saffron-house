@@ -746,6 +746,46 @@ document.addEventListener("click", async event => {
   }
 });
 
+function initializeTableCards() {
+  const cards = [...document.querySelectorAll(".qr-card")];
+  if (!cards.length) return;
+  const printAll = document.querySelector("[data-print]");
+  function checkImages() {
+    let printable = true;
+    for (const card of cards) {
+      const images = [...card.querySelectorAll(".qr-frame img")];
+      const failed = images.some(image => image.complete && !image.naturalWidth);
+      const loading = images.some(image => !image.complete);
+      const button = card.querySelector("[data-print-card]");
+      button.disabled = failed || loading;
+      button.querySelector("span").textContent = loading ? "Loading…" : "Print card";
+      card.querySelector(".qr-feedback").hidden = !failed;
+      if (button.disabled) printable = false;
+    }
+    printAll.disabled = !printable;
+  }
+  for (const card of cards) {
+    const images = card.querySelectorAll(".qr-frame img");
+    for (const image of images) {
+      image.addEventListener("load", checkImages);
+      image.addEventListener("error", checkImages);
+    }
+    card.querySelector("[data-retry-qr]").addEventListener("click", () => {
+      for (const image of images) {
+        if (image.complete && !image.naturalWidth) {
+          const url = new URL(image.src);
+          url.searchParams.set("retry", Date.now());
+          image.src = url.href;
+        }
+      }
+      checkImages();
+    });
+  }
+  checkImages();
+}
+
+initializeTableCards();
+
 function printDocument() {
   if (navigator.userAgent.includes("SaffronHouse/1")) {
     window.prompt("saffron-print");

@@ -100,6 +100,7 @@ class AccessTests(TestCase):
                 for path in ("menu","action/reward-approve/1","action/reward-reject/1"):
                     self.assertEqual(c.post("/ops/"+path,data=dict(csrf=self.csrf(c))).status_code,403)
                 self.assertEqual(c.get("/ops/tables/1.svg").status_code,403)
+                self.assertEqual(c.get("/ops/tables/1.png").status_code,403)
             if role=="chef":
                 self.assertEqual(c.get("/ops").location,"/ops/kitchen")
                 for action in ("confirm","send","serve","close","table-code","revoke-devices","assign","arrive"):

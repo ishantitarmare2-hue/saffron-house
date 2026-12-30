@@ -21,7 +21,7 @@ from threading import BoundedSemaphore
 from markupsafe import Markup
 from tempfile import TemporaryFile
 from flask import Flask, Response, abort, flash, g, redirect, render_template, request, send_file, session, url_for
-from table_codes import qr_svg, wifi_svg
+from table_codes import qr_png, qr_svg, wifi_svg
 from werkzeug.security import check_password_hash, generate_password_hash
 
 ROOT = Path(__file__).resolve().parent
@@ -647,7 +647,7 @@ def create_app(database=None, announce=False):
         response.headers["X-Frame-Options"] = "DENY"
         response.headers["Cross-Origin-Resource-Policy"] = "same-origin"
         response.headers["Cross-Origin-Opener-Policy"] = "same-origin"
-        if request.path.startswith(("/ops/", "/t/")):
+        if request.path.startswith(("/ops/", "/t/", "/m/")):
             response.headers["X-Robots-Tag"] = "noindex, nofollow, noarchive"
         response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
         if app.config["SESSION_COOKIE_SECURE"]:
@@ -1576,6 +1576,14 @@ def create_app(database=None, announce=False):
     def guest_origin():
         configured = os.environ.get("RESTAURANT_PUBLIC_URL")
         if configured:
+            try:
+                parts = urlsplit(configured)
+                if (parts.scheme not in ("https", "http") or not parts.hostname or
+                        parts.username is not None or parts.query or parts.fragment):
+                    return None
+                _ = parts.port  # Reject malformed port numbers.
+            except ValueError:
+                return None
             return configured.rstrip("/")
         address = restaurant_ipv4(int(monotonic() // 60))
         if address:
@@ -1583,16 +1591,25 @@ def create_app(database=None, announce=False):
             return f"{request.scheme}://{address}:{port}"
         return None
 
-    @app.get("/ops/tables/<int:identifier>.svg")
-    def table_qr(identifier):
-        table = one("SELECT token FROM tables WHERE id=?", (identifier,))
-        if table is None:
+    def menu_link(origin, identifier):
+        # The printed address identifies a table, never a visit or an admission code.
+        return origin + url_for("customers", table_id=identifier)
+
+    @app.get("/ops/tables/<int:identifier>.svg", defaults={"image_format": "svg"})
+    @app.get("/ops/tables/<int:identifier>.png", defaults={"image_format": "png"})
+    def table_qr(identifier, image_format):
+        if not one("SELECT id FROM tables WHERE id=?", (identifier,)):
             abort(404)
         origin = guest_origin()
         if not origin:
-            abort(503, "Connect the restaurant computer to Wi-Fi to generate table cards.")
+            abort(503, "Check the public menu address or restaurant network before printing.")
+        link = menu_link(origin, identifier)
         try:
-            return Response(qr_svg(origin + url_for("guest", token=table["token"])), mimetype="image/svg+xml", headers={"Cache-Control": "no-store"})
+            if image_format == "png":
+                return Response(qr_png(link), mimetype="image/png", headers={
+                    "Content-Disposition": f'attachment; filename="Saffron-House-Table-{identifier:02d}.png"'
+                })
+            return Response(qr_svg(link), mimetype="image/svg+xml")
         except ValueError as error:
             abort(400, str(error))
 
@@ -1869,7 +1886,7 @@ def create_app(database=None, announce=False):
         sales = one("SELECT COALESCE(SUM(amount),0) AS amount FROM payments WHERE confirmed>=?", (start,))["amount"]
         count = one("SELECT COUNT(*) AS count FROM orders WHERE created>=? AND status!='Declined'", (start,))["count"]
         origin = guest_origin() if tab == "tables" else ""
-        links = {row["id"]: (origin or "") + url_for("guest", token=row["token"]) for row in tables}
+        links = {row["id"]: menu_link(origin or "", row["id"]) for row in tables}
         access = {}
         if tab == "floor":
             access = {r["id"]: r for r in all_rows("""SELECT v.id, c.code, c.expires AS code_expiry,

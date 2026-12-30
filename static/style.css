@@ -1626,3 +1626,19 @@ dialog h2 { font: 400 1.75rem/1.1 Georgia, serif; }
   .refine-row { display: flex; flex-direction: column; gap: 0; align-items: stretch; }
   .refine-results { justify-content: space-between; min-height: 30px; }
 }
+
+.qr-card .qr-hint, .qr-feedback { font-size: .82rem; line-height: 1.4; color: var(--muted); margin: 0; }
+.qr-feedback { color: var(--rust); }
+.qr-card, .qr-card > *, .card-wifi > * { min-width: 0; max-width: 100%; }
+.qr-card .qr-frame img { aspect-ratio: 1; }
+@media screen {
+  .qr-card .actions { display: grid; width: 100%; grid-template-columns: repeat(auto-fit, minmax(min(100%, 122px), 1fr)); gap: 8px; }
+  .qr-card .actions .button { padding-inline: 6px; font-size: .8rem; min-height: 42px; }
+}
+@media print {
+  html:has(.qr-grid), .ops-page:has(.qr-grid) { background: white; }
+  .ops-shell:has(.qr-grid) { min-height: 0; }
+  .qr-card .qr-hint { font-size: 9pt; }
+  .qr-card .card-menu-link a { font-size: 9pt; }
+  .qr-feedback button { display: none; }
+}
