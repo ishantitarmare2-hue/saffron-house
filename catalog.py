@@ -61,6 +61,8 @@ class Catalog:
         self.photos["Mango Lassi (meal deal)"] = self.dishes[5][7]
         self.deal = (self.available(5) and self.dishes[5][0] == defaults[5][0]
                      and self.dishes[1][0] == defaults[1][0] and self.dishes[5][9] == "Veg")
+        # Soft deletion keeps the sum monotonic across edits and restores.
+        self.version = str(sum(self.revision.values()))
         self.groups = {s: items for s, items in groups.items() if items}
 
     def available(self, key):

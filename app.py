@@ -595,7 +595,9 @@ def create_app(database=None, announce=False):
                 abort(400, "This form expired. Reload the page and try again.")
             if any("\x00" in v for _, v in request.form.items(multi=True)):
                 abort(400)
-        if request.endpoint in ("home", "customers", "guest", "guest_action", "login"):
+        # A background stock check in another tab must not sign staff out.
+        if request.endpoint in ("home", "customers", "guest_action", "login") or (
+                request.endpoint == "guest" and "menu_since" not in request.args):
             end_staff_session()
         if request.endpoint not in (None, "static", "home", "customers", "guest", "guest_action",
                                     "game_standings", "login", "verify_login", "forgot_password", "reset_staff_password"):
@@ -1272,6 +1274,17 @@ def create_app(database=None, announce=False):
         table = dict(id=state["id"], token=token)
         seating = f"seating-{state['previous'] or 0}"
         visit = dict(id=state["visit_id"], split=state["split"]) if state["visit_id"] else None
+        if "menu_since" in request.args:
+            access = "browse" if not visit else "pay" if visit["split"] else "order"
+            if request.args.get("access") != access or request.args.get("seat") != seating:
+                return {"error": "visit_changed"}, 409
+            version = one("SELECT COALESCE(SUM(revision), 0) AS v FROM menu_changes")["v"]
+            if request.args["menu_since"] == str(version):
+                return Response(status=204)
+            menu = current_menu()
+            close_db(None)
+            return dict(version=menu.version, cards=str(menu_cards(access == "order", menu)),
+                        deal=menu.deal, allergens=menu.dishes[5][4], lassi=menu.revision[5])
         tab = request.args.get("view", "menu")
         if not visit or tab not in ("menu", "orders", "service", "bill", "extras"):
             tab = "menu"
@@ -1319,6 +1332,10 @@ def create_app(database=None, announce=False):
             rankings=rankings, reward_code=reward_code(member),
         )
 
+    def order_result(token, request_id):
+        target = url_for("guest", token=token, view="orders", submitted=request_id)
+        return {"next": target} if request.headers.get("Accept") == "application/json" else redirect(target)
+
     @app.post("/t/<token>/<action>")
     def guest_action(token, action):
         table = table_by_token(token)
@@ -1342,7 +1359,7 @@ def create_app(database=None, announce=False):
                 if not 16 <= len(request_id) <= 64:
                     abort(400)
                 if one("SELECT 1 FROM orders WHERE request_id=?", (request_id,)):
-                    return redirect(url_for("guest", token=token, view=tab, submitted=request_id))
+                    return order_result(token, request_id)
                 recent = one("SELECT COUNT(*) AS n FROM orders WHERE visit_id=? AND created>?",
                              (visit_id, stamp - 60))
                 if recent["n"] >= 15:
@@ -1364,6 +1381,9 @@ def create_app(database=None, announce=False):
                     if not menu.available(key):
                         abort(409, "A dish is no longer available. Refresh the menu and review your order.")
                     dish = menu.dishes[key]
+                    if (line.get("revision", menu.revision[key]) != menu.revision[key] or
+                            (line.get("deal") is True and line.get("lassi", menu.revision[5]) != menu.revision[5])):
+                        abort(409, "The menu changed. Review your selections before ordering.")
                     qty = integer(line.get("qty"), 1, 20)
                     size, spice, notes = line.get("size"), line.get("spice"), line.get("notes", "")
                     if not dish or size not in (("Half", "Full") if dish[8] else ("Regular",)) or spice not in ("Mild", "Medium", "Hot"):
@@ -1488,7 +1508,9 @@ def create_app(database=None, announce=False):
                 conn.execute("""UPDATE guest_records SET stars=?,note=?,reviewed=?
                                 WHERE visit_id=? AND member_id=?""", (stars, note, stamp, visit_id, member))
                 flash("Thank you for your feedback.")
-        return redirect(url_for("guest", token=token, view=tab, submitted=request_id if action == "order" else None))
+        if action == "order":
+            return order_result(token, request_id)
+        return redirect(url_for("guest", token=token, view=tab))
 
     def guest_wifi():
         saved = one("SELECT value FROM settings WHERE key='guest_wifi'")

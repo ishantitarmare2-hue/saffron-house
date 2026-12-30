@@ -45,7 +45,8 @@
 </nav>
 {% endif %}
 
-<main class="guest-width guest-main" data-token="{{ token }}" data-visit="{{ seating }}" data-deal="{{ 1 if catalog.deal else 0 }}" data-deal-price="{{ deal_price }}">
+<main class="guest-width guest-main" data-token="{{ token }}" data-version="{{ catalog.version }}" data-lassi="{{ catalog.revision[5] }}"
+      data-access="{{ 'order' if visit and not visit.split else 'pay' if visit else 'browse' }}" data-visit="{{ seating }}" data-deal="{{ 1 if catalog.deal else 0 }}" data-deal-price="{{ deal_price }}">
   {{ alerts() }}
   {% if not visit %}
   <section class="panel stack" id="check-in">
@@ -127,7 +128,8 @@
     </div>
   </div>
 
-  {{ menu_cards }}
+  <p class="notice sync-message" role="status" hidden></p>
+  <div id="menu-cards">{{ menu_cards }}</div>
 
   <section id="empty-menu" class="panel empty" hidden>
     <h2>No matching dishes</h2>
@@ -148,6 +150,7 @@
       <button class="close-button" type="button" data-close aria-label="Close">{{ icon('close') }}</button>
       <img id="dish-full-photo" alt="">
       <div class="dialog-body">
+        <p class="notice sync-message" role="status" hidden></p>
         <p class="eyebrow" id="dish-category"></p>
         <div class="row"><h2 id="dish-title"></h2><strong id="dish-unit-price"></strong></div>
         <p id="dish-description" class="dialog-desc"></p>
@@ -165,7 +168,7 @@
         </div>
         <label class="deal-option" id="dish-deal-option" hidden>
           <input type="checkbox" id="dish-deal">
-          <span><strong>Add Mango Lassi · {{ deal_price|money }} each</strong><small>Meal deal · Contains {{ catalog.dishes[5][4] }}</small></span>
+          <span><strong>Add Mango Lassi · {{ deal_price|money }} each</strong><small>Meal deal · Contains <span id="deal-allergens">{{ catalog.dishes[5][4] }}</span></small></span>
         </label>
         {% if not visit %}
         <p class="notice">Close this photo and enter your table code at the top of the menu to order.</p>
@@ -185,6 +188,8 @@
       <div class="dialog-body">
         <p class="eyebrow">Table {{ '%02d'|format(table.id) }}</p>
         <h2 id="basket-title">Your order</h2>
+        <p class="notice sync-message" role="status" hidden></p>
+        <p class="notice" id="order-error" role="alert" hidden></p>
         <div id="basket-lines"></div>
         <template id="basket-row">
           <div class="line basket-row">

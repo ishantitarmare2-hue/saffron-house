@@ -1592,3 +1592,9 @@ dialog h2 { font: 400 1.75rem/1.1 Georgia, serif; }
   -webkit-print-color-adjust: exact; print-color-adjust: exact;
 }
 .qr-card-head .brand-mark { padding: 3px; }
+
+#menu-cards { display: contents; }
+.dish:has(.sold-label) .dish-photo { opacity: .56; }
+.cart-warning { color: #982e26; font-size: .86rem; overflow-wrap: anywhere; }
+.sync-message, #order-error { margin-block: 12px; }
+.basket-row button:disabled { opacity: .45; cursor: default; }

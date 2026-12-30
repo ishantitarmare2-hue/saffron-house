@@ -83,3 +83,46 @@ class MenuTests(unittest.TestCase):
         for key in (8, 24, 9):
             self.change(key, 0, "delete")
         self.assertIn("No rewards are available", self.guest.get(self.path+"?view=extras").text)
+
+    def test_menu_sync(self):
+        self.start()
+        url = self.path + "?seat=seating-0&access=order&menu_since="
+        self.assertEqual(self.guest.get(url + "0").status_code, 204)
+        self.assertEqual(self.app.test_client().get(url + "0").status_code, 409)
+        self.assertEqual(self.guest.get(url.replace("seating-0", "seating-1") + "0").status_code, 409)
+        self.change(5, 0, "sold")
+        self.client.get(url + "0")
+        self.assertEqual(self.client.get("/ops/menu").status_code, 200)
+        changed = self.guest.get(url + "0")
+        self.assertEqual(changed.headers["Cache-Control"], "no-store")
+        self.assertEqual(changed.json["version"], "1")
+        self.assertFalse(changed.json["deal"])
+        self.assertIn("Sold out", changed.json["cards"])
+        self.assertNotIn("csrf", changed.json["cards"])
+        self.assertIn("data-plus", changed.json["cards"])
+        self.assertEqual(self.guest.get(url + "1").status_code, 204)
+        public = self.app.test_client().get(url.replace("access=order", "access=browse") + "0")
+        self.assertNotIn("data-plus", public.json["cards"])
+        self.change(5, 1, "available")
+        self.assertTrue(self.guest.get(url + "1").json["deal"])
+        self.assertEqual(self.guest.get(url + "2").status_code, 204)
+
+    def test_checkout_conflict_and_retry(self):
+        self.start()
+        image = BytesIO()
+        Image.new("RGB", (480, 360), "blue").save(image, "JPEG")
+        image.seek(0)
+        self.save(photo=(image, "dish.jpg"))
+        line = dict(id=10000, qty=2, size="Regular", spice="Hot", unit=175, revision=1)
+        fields = dict(csrf=self.csrf(self.guest), visit="1", guests=1, request_id=secrets.token_urlsafe())
+        def submit():
+            return self.guest.post(self.path + "/order", data=dict(fields, cart=json.dumps([line])),
+                                   headers={"Accept": "application/json"})
+        self.save(10000, 1, allergens="Nuts")
+        self.assertEqual(submit().status_code, 409)
+        line["revision"] = 2
+        result = submit()
+        self.assertIn("view=orders", result.json["next"])
+        self.assertEqual(result.json, submit().json)
+        with closing(sqlite3.connect(self.db)) as conn:
+            self.assertEqual(conn.execute("SELECT qty,unit FROM items").fetchall(), [(2, 175)])

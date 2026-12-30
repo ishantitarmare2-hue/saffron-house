@@ -92,49 +92,71 @@ function initializeMenu() {
     const add = byId("add-dish");
     if (add) add.textContent = (editingLine ? "Save changes · " : "Add to order · ") + rupees.format((unit + (mealDeal.checked ? dealPrice : 0)) * (Number(qty.value) || 1));
   }
+  let busy = false;
+  let expired = false;
+  let disconnected = false;
   const cards = [];
-  document.querySelectorAll("[data-dish]").forEach(button => {
-    const dish = JSON.parse(button.dataset.dish);
-    const stepper = button.closest(".dish").querySelector(".dish-stepper");
-    if (stepper) {
-      cards.push({dish, stepper, button});
-      stepper.querySelector("[data-plus]").addEventListener("click", () => changeQuantity(dish, 1));
-      stepper.querySelector("[data-minus]").addEventListener("click", () => changeQuantity(dish, -1));
-    }
-    button.addEventListener("click", () => openDish(button, dish));
-  });
+  const articles = new Map();
+  function bindCards() {
+    cards.length = 0;
+    articles.clear();
+    document.querySelectorAll(".dish[data-key]").forEach(node => articles.set(Number(node.dataset.key), node));
+    document.querySelectorAll("[data-dish]").forEach(button => {
+      const dish = JSON.parse(button.dataset.dish);
+      const stepper = button.closest(".dish").querySelector(".dish-stepper");
+      if (stepper) {
+        cards.push({dish, stepper, button});
+        stepper.querySelector("[data-plus]").addEventListener("click", () => changeQuantity(dish, 1));
+        stepper.querySelector("[data-minus]").addEventListener("click", () => changeQuantity(dish, -1));
+      }
+      button.addEventListener("click", () => openDish(button, dish));
+    });
 
-  // A menu can change between visits to this page, even within one seating.
-  if (basket && lines.length) {
-    const menu = new Map(cards.map(({dish}) => [dish[0], dish]));
-    const restored = [];
-    let repriced = false;
-    for (const line of lines) {
-      const dish = menu.get(line?.id);
-      if (!dish || line.name !== dish[1] ||
-          !(dish[9] ? ["Full", "Half"] : ["Regular"]).includes(line.size) ||
-          !Number.isInteger(line.qty) || line.qty < 1 || line.qty > 20 ||
-          !["Mild", "Medium", "Hot"].includes(line.spice) ||
-          typeof line.notes !== "string" || line.notes.length > 160 ||
-          typeof line.deal !== "boolean" || (line.deal && (line.id !== 1 || guest.dataset.deal !== "1"))) continue;
-      const unit = portionPrice(dish, line.size) + (line.deal ? dealPrice : 0);
-      if (unit !== line.unit) repriced = true;
-      restored.push({...line, unit});
-    }
-    const removed = restored.length !== lines.length;
-    if (removed || repriced) {
-      lines = restored;
-      save();
-      const notice = document.createElement("p");
-      notice.className = "panel";
-      notice.setAttribute("role", "status");
-      notice.textContent = [
-        removed && "Some saved selections are no longer available and were removed.",
-        repriced && "Prices have changed. Review your updated total before ordering."
-      ].filter(Boolean).join(" ");
-      search.closest(".guest-main").prepend(notice);
-    }
   }
+  bindCards();
+  const findCard = id => cards.find(card => card.dish[0] === id);
+  function revision(id) {
+    return Number(articles.get(id)?.dataset.revision);
+  }
+  function updateNotice() {
+    const message = expired ? "Table access changed. Reopen this menu to continue." :
+      disconnected ? "Could not refresh availability. Retrying automatically." :
+      lines.some(line => line.blocked) ? "Unavailable selections are excluded from the total. Remove them or wait for availability." :
+      lines.some(line => line.review) ? "Your selection changed. Check the details and total before confirming." : "";
+    document.querySelectorAll(".sync-message").forEach(node => {
+      node.hidden = !message;
+      node.textContent = message;
+    });
+  }
+
+  function reconcile() {
+    if (!basket) return;
+    for (const line of lines) {
+      const dish = findCard(line.id)?.dish;
+      line.blocked = !dish ? (articles.has(line.id) ? "Sold out" : "Off menu") :
+        dish[1] !== line.name ? "Dish changed" :
+        !(dish[9] ? ["Full", "Half"] : ["Regular"]).includes(line.size) ? "Portion unavailable" : "";
+      if (line.blocked) continue;
+      if (line.deal && guest.dataset.deal !== "1") {
+        line.deal = false;
+        line.review = "Mango Lassi unavailable · add-on removed";
+      }
+      const unit = portionPrice(dish, line.size) + (line.deal ? dealPrice : 0);
+      if (!line.review && (line.unit !== unit ||
+          (line.deal && line.lassi !== Number(guest.dataset.lassi)) ||
+          (line.revision !== undefined && line.revision !== revision(line.id)))) {
+        line.review = line.unit !== unit ? "Price changed from " + rupees.format(line.unit) + " each" : "Dish updated · check ingredients";
+      }
+      Object.assign(line, {unit, revision: revision(line.id), lassi: Number(guest.dataset.lassi)});
+    }
+    save();
+  }
+  lines = basket ? lines.filter(line => Number.isInteger(line?.id) && typeof line.name === "string" &&
+    ["Regular", "Half", "Full"].includes(line.size) && Number.isInteger(line.unit) &&
+    Number.isInteger(line.qty) && line.qty >= 1 && line.qty <= 20 &&
+    ["Mild", "Medium", "Hot"].includes(line.spice) && typeof line.notes === "string" &&
+    line.notes.length <= 160 && typeof line.deal === "boolean" && (!line.deal || line.id === 1)) : [];
+  reconcile();
 
   function openDish(button, dish, line = null) {
     current = dish;
@@ -163,14 +185,14 @@ function initializeMenu() {
   [dishDialog, basketDialog].forEach(dialog => {
     dialog.querySelector("[data-close]").addEventListener("click", () => dialog.close());
     dialog.addEventListener("click", event => {
-      if (event.target === dialog) dialog.close();
+      if (!busy && event.target === dialog) dialog.close();
     });
   });
   byId("dish-form").addEventListener("submit", event => {
     event.preventDefault();
-    if (!basket || (!editingLine && lines.length >= 30)) return;
+    if (expired || byId("add-dish")?.disabled || !basket || (!editingLine && lines.length >= 30)) return;
     const unit = portionPrice();
-    const selection = {id: current[0], name: current[1], unit: unit + (mealDeal.checked ? dealPrice : 0), deal: mealDeal.checked, size: size.value, qty: Number(qty.value),
+    const selection = {id: current[0], revision: revision(current[0]), lassi: Number(guest.dataset.lassi), name: current[1], unit: unit + (mealDeal.checked ? dealPrice : 0), deal: mealDeal.checked, size: size.value, qty: Number(qty.value),
       spice: byId("dish-spice").value, notes: byId("dish-notes").value.trim()};
     const editedIndex = lines.indexOf(editingLine);
     if (editedIndex >= 0) lines[editedIndex] = selection;
@@ -182,7 +204,7 @@ function initializeMenu() {
   });
 
   function changeQuantity(dish, difference) {
-    const index = lines.findLastIndex(line => line.id === dish[0]);
+    const index = lines.findLastIndex(line => line.id === dish[0] && !line.blocked);
     const last = lines[index];
     if (difference < 0) {
       if (!last) return;
@@ -193,7 +215,7 @@ function initializeMenu() {
     } else if (lines.length < 30) {
       // Repeat the most recent customization, or use the menu defaults for a new dish.
       lines.push(last ? {...last, qty: 1} : {
-        id: dish[0], name: dish[1], unit: dish[4], size: dish[9] ? "Full" : "Regular",
+        id: dish[0], revision: revision(dish[0]), lassi: Number(guest.dataset.lassi), name: dish[1], unit: dish[4], size: dish[9] ? "Full" : "Regular",
         qty: 1, spice: dish[6], deal: false, notes: ""
       });
     }
@@ -203,12 +225,15 @@ function initializeMenu() {
 
   function renderBasket() {
     if (!basket) return;
-    const count = lines.reduce((sum, line) => sum + line.qty, 0);
-    const total = rupees.format(lines.reduce((sum, line) => sum + line.unit * line.qty, 0));
-    basket.disabled = count === 0;
-    byId("basket-count").textContent = count + (count === 1 ? " item · " : " items · ") + total;
+    updateNotice();
+    const valid = lines.filter(line => !line.blocked);
+    const blocked = valid.length !== lines.length;
+    const count = valid.reduce((sum, line) => sum + line.qty, 0);
+    const total = rupees.format(valid.reduce((sum, line) => sum + line.unit * line.qty, 0));
+    basket.disabled = !lines.length || busy;
+    byId("basket-count").textContent = (blocked ? "Review · " : "") + count + (count === 1 ? " item · " : " items · ") + total;
     for (const {dish, stepper} of cards) {
-      const matches = lines.filter(line => line.id === dish[0]);
+      const matches = lines.filter(line => line.id === dish[0] && !line.blocked);
       const quantity = matches.reduce((sum, line) => sum + line.qty, 0);
       stepper.querySelector("output").textContent = quantity;
       stepper.querySelector("[data-minus]").disabled = quantity === 0;
@@ -218,16 +243,28 @@ function initializeMenu() {
     container.replaceChildren(...lines.map((line, index) => {
       const row = byId("basket-row").content.firstElementChild.cloneNode(true);
       const card = cards.find(card => card.dish[0] === line.id);
-      row.querySelector(".basket-photo").src = card.button.closest(".dish").querySelector(".dish-photo").src;
+      const photo = articles.get(line.id)?.querySelector(".dish-photo");
+      if (photo) row.querySelector(".basket-photo").src = photo.src;
+      else row.querySelector(".basket-photo").hidden = true;
+      if (line.blocked || line.review) {
+        const flag = document.createElement("strong");
+        flag.className = "cart-warning";
+        flag.textContent = line.blocked || line.review;
+        row.querySelector(".basket-copy").append(flag);
+      }
       const options = [line.size, line.spice, line.deal ? "+ Mango Lassi" : "", line.notes].filter(Boolean).join(" · ");
       const selection = line.name + ", " + options;
       row.querySelector("[data-name]").textContent = line.name;
       row.querySelector("[data-options]").textContent = options;
-      row.querySelector("[data-subtotal]").textContent = rupees.format(line.unit * line.qty);
+      row.querySelector("[data-subtotal]").textContent = line.blocked ? "Excluded" : rupees.format(line.unit * line.qty);
       row.querySelector("output").textContent = line.qty;
       row.querySelector(".dish-stepper").setAttribute("aria-label", "Quantity for " + selection);
       row.querySelector('[data-edit="plus"]').disabled = line.qty >= 20;
       const edit = row.querySelector("[data-customize]");
+      if (line.blocked) {
+        edit.disabled = true;
+        row.querySelectorAll(".dish-stepper button").forEach(button => button.disabled = true);
+      }
       edit.setAttribute("aria-label", "Edit " + selection);
       edit.addEventListener("click", () => {
         openDish(card.button, card.dish, line);
@@ -256,17 +293,138 @@ function initializeMenu() {
       }
       return row;
     }));
-    byId("place-order").disabled = count === 0;
-    byId("place-order").textContent = "Place order · " + total;
+    byId("place-order").disabled = expired || busy || blocked || count === 0;
+    byId("place-order").textContent = (lines.some(line => line.review) ? "Confirm changes · " : "Place order · ") + total;
   }
-  if (basket) basket.addEventListener("click", () => basketDialog.showModal());
-  orderForm.addEventListener("submit", () => {
-    byId("basket-data").value = JSON.stringify(lines);
+
+  function applyMenu(data) {
+    const template = document.createElement("template");
+    // This fragment comes from the same autoescaped Jinja template as the initial page.
+    template.innerHTML = data.cards;
+    byId("menu-cards").replaceChildren(template.content);
+    guest.dataset.version = data.version;
+    guest.dataset.deal = data.deal ? "1" : "0";
+    guest.dataset.lassi = data.lassi;
+    byId("deal-allergens").textContent = data.allergens;
+    bindCards();
+    filter();
+    reconcile();
+    renderBasket();
+    const cover = document.querySelector(".cover-plate");
+    const featured = articles.get(44);
+    if (cover) {
+      cover.hidden = !featured?.querySelector("[data-dish]");
+      if (!cover.hidden) {
+        cover.querySelector("img").src = featured.querySelector("img").src;
+        cover.querySelector("figcaption").textContent = featured.querySelector("h3").textContent;
+      }
+    }
+    if (dishDialog.open) {
+      const fresh = findCard(current[0]);
+      if (!fresh || JSON.stringify(fresh.dish) !== JSON.stringify(current) ||
+          (mealDeal.checked && !data.deal)) {
+        dishDialog.close();
+        const node = (basketDialog.open ? basketDialog : guest).querySelector(".sync-message");
+        node.hidden = false;
+        node.textContent = current[1] + " changed. Please review the menu and select again.";
+      } else {
+        byId("dish-deal-option").hidden = current[0] !== 1 || !data.deal;
+      }
+    }
+  }
+
+  let timer, syncing = false, delay = 12000;
+  function schedule() {
+    clearTimeout(timer);
+    if (!document.hidden && !expired) timer = setTimeout(sync, delay + Math.random() * 2000);
+  }
+  async function sync() {
+    if (syncing || document.hidden || expired || busy) return;
+    syncing = true;
+    const url = new URL(location.pathname, location.origin);
+    url.search = new URLSearchParams({menu_since: guest.dataset.version, seat: guest.dataset.visit, access: guest.dataset.access});
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 10000);
     try {
-      sessionStorage.setItem(storageKey + ":submitted", orderForm.elements.request_id.value);
-    } catch {}
-    byId("place-order").disabled = true;
+      const response = await fetch(url, {cache: "no-store", signal: controller.signal});
+      const data = response.status === 200 ? await response.json() : null;
+      if (busy) return;
+      const reconnect = disconnected;
+      disconnected = false;
+      if (response.status === 409 || response.status === 403) {
+        expired = true;
+        if (byId("add-dish")) byId("add-dish").disabled = true;
+        byId("place-order").disabled = true;
+        updateNotice();
+      } else if (!response.ok) throw Error();
+      else if (data) applyMenu(data);
+      else if (reconnect) updateNotice();
+      delay = 12000;
+    } catch {
+      disconnected = true;
+      updateNotice();
+      delay = Math.min(delay * 2, 60000);
+    } finally {
+      clearTimeout(timeout);
+      syncing = false;
+      schedule();
+    }
+  }
+  document.addEventListener("visibilitychange", () => document.hidden ? clearTimeout(timer) : sync());
+  window.addEventListener("online", sync);
+  window.addEventListener("pageshow", event => { if (event.persisted) location.reload(); });
+  schedule();
+  if (basket) basket.addEventListener("click", () => {
+    basketDialog.showModal();
+    sync();
   });
+  orderForm.addEventListener("submit", async event => {
+    event.preventDefault();
+    const place = byId("place-order");
+    if (!basket || place.disabled || busy || expired) return;
+    const error = byId("order-error");
+    error.hidden = true;
+    if (lines.some(line => line.review)) {
+      lines.forEach(line => delete line.review);
+      save();
+      renderBasket();
+      return;
+    }
+    byId("basket-data").value = JSON.stringify(lines);
+    const body = new URLSearchParams(new FormData(orderForm));
+    busy = true;
+    orderForm.inert = true;
+    place.disabled = true;
+    place.textContent = "Placing order…";
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    try {
+      const result = await fetch(orderForm.action, {method: "POST", body,
+        headers: {Accept: "application/json"}, signal: controller.signal});
+      if (result.ok) {
+        const {next} = await result.json();
+        if (!next?.startsWith(location.pathname + "?")) throw Error();
+        try { sessionStorage.setItem(storageKey + ":submitted", orderForm.elements.request_id.value); } catch {}
+        location.assign(next);
+        return;
+      }
+      error.textContent = result.status === 409 ? "Menu or table changed. Review your order before retrying." :
+        result.status === 429 ? "Please wait a minute before retrying." :
+        result.status === 403 ? "Reopen the menu and check your table access." :
+        "Could not place the order. Check your details or reload the menu.";
+    } catch {
+      error.textContent = "Order not confirmed. Check Orders before retrying. Your selections are saved here.";
+    } finally {
+      clearTimeout(timeout);
+    }
+    busy = false;
+    orderForm.inert = false;
+    error.hidden = false;
+    error.scrollIntoView({block: "nearest"});
+    renderBasket();
+    sync();
+  });
+  basketDialog.addEventListener("cancel", event => { if (busy) event.preventDefault(); });
   renderBasket();
 }
 
