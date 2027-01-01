@@ -11,9 +11,9 @@
 </p>
 <p align="center">
   <a href="https://saffron-house-ishant.vercel.app/"><img src="https://img.shields.io/badge/Live%20Demo-66283B?style=for-the-badge&amp;logo=vercel&amp;logoColor=FFDA93" alt="Live Demo"></a>
-  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.15/SaffronHouse-1.15.apk"><img src="https://img.shields.io/badge/APK%20Download-F1C77C?style=for-the-badge&amp;logo=android&amp;logoColor=49232E" alt="APK Download"></a>
+  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.16/SaffronHouse-1.16.apk"><img src="https://img.shields.io/badge/APK%20Download-F1C77C?style=for-the-badge&amp;logo=android&amp;logoColor=49232E" alt="APK Download"></a>
   <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/latest"><img src="https://img.shields.io/github/v/release/ishantitarmare2-hue/saffron-house?style=for-the-badge&amp;label=Latest%20Release&amp;logo=github&amp;labelColor=49232E&amp;color=F1C77C" alt="Latest release"></a>
-  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.15"><img src="https://img.shields.io/github/downloads/ishantitarmare2-hue/saffron-house/v1.15/SaffronHouse-1.15.apk?displayAssetName=false&amp;style=for-the-badge&amp;label=APK%20Downloads&amp;logo=android&amp;logoColor=3DDC84&amp;labelColor=49232E&amp;color=145746" alt="APK downloads for v1.15"></a>
+  <a href="https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.16"><img src="https://img.shields.io/github/downloads/ishantitarmare2-hue/saffron-house/v1.16/SaffronHouse-1.16.apk?displayAssetName=false&amp;style=for-the-badge&amp;label=APK%20Downloads&amp;logo=android&amp;logoColor=3DDC84&amp;labelColor=49232E&amp;color=145746" alt="APK downloads for v1.16"></a>
 </p>
 
 Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel.app/customers), customise dishes and follow their order from the kitchen to the table. Staff review each order, coordinate four kitchen stations and confirm the bill in a password-protected workspace. The app serves six tables and works across phones, tablets and desktops.
@@ -95,7 +95,7 @@ Guests can play **Menu Match**, **Tic-Tac-Toe**, **Guess the Dish**, **Kitchen E
 
 ## Android
 
-[**Download Saffron House 1.15 for Android**](https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.15/SaffronHouse-1.15.apk) · [Release notes](https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.15) · Android 6.0 or later · Internet required
+[**Download Saffron House 1.16 for Android**](https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.16/SaffronHouse-1.16.apk) · [Release notes](https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.16) · Android 6.0 or later · Internet required
 
 Starting with v1.9, the APK opens the Vercel app in Android WebView. The old default server switches automatically. Custom server addresses are preserved. Use **Home** to return to the start page, **Reload** to refresh or **Server** to connect to your own deployment. On iPhone, iPad and desktop, use the [web app](https://saffron-house-ishant.vercel.app/).
 
@@ -111,7 +111,7 @@ Starting with v1.9, the APK opens the Vercel app in Android WebView. The old def
 <summary>APK verification · SHA-256</summary>
 
 ```text
-82ae5b88df332fa40bfc06603b5dcb569f5e5b6e298e88889b0c09c950bdb0d3
+69d52f4bc64750de4cad21f00c9ca23fe01ab87d25df4d9cb7bbaceac3f543c6
 ```
 
 </details>
