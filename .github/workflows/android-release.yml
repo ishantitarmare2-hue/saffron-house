@@ -114,6 +114,8 @@ jobs:
 
           Install **$apk** on Android 6.0 or later. This signed update opens the hosted restaurant and requires internet access.
 
+          **Cancellations and refunds from v1.15 onward** · Request a cancellation in **Order desk** or a partial or full refund in **Payments**. Owners review requests in **Cancellations & refunds**. Return funds separately and record the reference. Customer bills, receipts and net collections reflect completed refunds. The app does not transfer money.
+
           **Menu management from v1.13 onward** · Sign in to the staff workspace and open **Menu management**. Add or edit dishes, choose a JPEG, PNG or WebP food photo from your phone, update prices and mark dishes sold out. Restore deleted dishes from the **Deleted** filter. The Android system picker shares only the photo you select.
 
           **Staff sign-in from v1.12 onward** · On a private phone, choose **Stay signed in for 24 hours** after email verification inside the APK. Reopen the workspace after closing the app or restarting the phone. The original deadline stays fixed. Sign out to end access early.
