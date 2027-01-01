@@ -67,6 +67,8 @@ public final class UpdateTest {
         require(AndroidRelease.versionCode("v1.6") == AndroidRelease.versionCode("v1.6.0"));
         require(AndroidRelease.versionCode("v1.6.1") > AndroidRelease.versionCode("v1.6"));
         require(AndroidRelease.versionCode("v1.10") > AndroidRelease.versionCode("v1.9.99"));
+        require(AndroidRelease.versionCode("v1.17") == 1017000);
+        require(AndroidRelease.versionCode("v1.17") > AndroidRelease.versionCode("v1.16"));
         require(AndroidRelease.versionCode("v1.16") == 1016000);
         require(AndroidRelease.versionCode("v1.16") > AndroidRelease.versionCode("v1.15"));
         require(AndroidRelease.versionCode("v1.15") == 1015000);
@@ -95,6 +97,22 @@ public final class UpdateTest {
             latest.download(apk);
             require(apk.length() == latest.size);
             System.out.println("Verified live release " + latest.version + " and SHA-256.");
+            if ("v1.16".equals(System.getenv("CLIENT"))) {
+                require(latest.code > AndroidRelease.versionCode("v1.16"));
+                int[] attempts = {0};
+                latest.download(apk, (address, out, limit) -> {
+                    if (++attempts[0] == 1) {
+                        require(address.equals(latest.url));
+                        out.write(0);
+                        throw new java.net.SocketTimeoutException("Simulated primary timeout");
+                    }
+                    require(address.equals("https://raw.githubusercontent.com/" + AndroidRelease.REPO
+                            + "/main/static/SaffronHouse-" + latest.version + ".apk"));
+                    return AndroidRelease.fetch(address, out, limit);
+                });
+                require(attempts[0] == 2 && apk.length() == latest.size);
+                System.out.println("Verified live backup APK after simulated timeout.");
+            }
             AndroidRelease wrong = new AndroidRelease(args[0], "sha256:" + String.format("%064d", 0), latest.size);
             try { wrong.download(apk); throw new AssertionError(); }
             catch (SecurityException expected) { System.out.println("Incorrect checksum rejected."); }

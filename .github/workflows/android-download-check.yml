@@ -15,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        client: [v1.14, v1.15, current]
+        client: [v1.14, v1.15, v1.16, current]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -32,6 +32,8 @@ jobs:
           elif [[ "$CLIENT" == v1.15 ]]; then
             git show b8b463e72873b811425d0922b45b4403f73ad1a9:android/AndroidRelease.java > android/AndroidRelease.java
             git show b8b463e72873b811425d0922b45b4403f73ad1a9:android/tests/UpdateTest.java > android/tests/UpdateTest.java
+          elif [[ "$CLIENT" == v1.16 ]]; then
+            git show c21bd4cb52e5a7548996481c9f729d718af379c9:android/AndroidRelease.java > android/AndroidRelease.java
           fi
           javac -encoding UTF-8 -d "$RUNNER_TEMP" android/AndroidRelease.java android/tests/UpdateTest.java
           # A release tag predates the automatic commit of its verified APK on main.

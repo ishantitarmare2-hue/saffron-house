@@ -114,6 +114,8 @@ jobs:
 
           Install **$apk** on Android 6.0 or later. This signed update opens the hosted restaurant and requires internet access.
 
+          **Testing the update from v1.16** · Open **Updates**, tap **Update** and confirm installation when Android prompts you. This release keeps the existing app features and exercises the automatic downloader introduced in v1.16.
+
           **Improved downloads from v1.16 onward** · If a download times out, the app automatically tries a backup copy on GitHub and retries the original download if needed. It checks the APK size, SHA-256 and signing certificate before installation. Your installed version handles the download to v1.16. The new retry logic applies to subsequent updates.
 
           **Cancellations and refunds from v1.15 onward** · Request a cancellation in **Order desk** or a partial or full refund in **Payments**. Owners review requests in **Cancellations & refunds**. Return funds separately and record the reference. Customer bills, receipts and net collections reflect completed refunds. The app does not transfer money.
