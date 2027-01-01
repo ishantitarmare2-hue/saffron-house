@@ -67,6 +67,8 @@ public final class UpdateTest {
         require(AndroidRelease.versionCode("v1.6") == AndroidRelease.versionCode("v1.6.0"));
         require(AndroidRelease.versionCode("v1.6.1") > AndroidRelease.versionCode("v1.6"));
         require(AndroidRelease.versionCode("v1.10") > AndroidRelease.versionCode("v1.9.99"));
+        require(AndroidRelease.versionCode("v1.16") == 1016000);
+        require(AndroidRelease.versionCode("v1.16") > AndroidRelease.versionCode("v1.15"));
         require(AndroidRelease.versionCode("v1.15") == 1015000);
         require(AndroidRelease.versionCode("v1.15") > AndroidRelease.versionCode("v1.14"));
         require(AndroidRelease.versionCode("v1.14") == 1014000);

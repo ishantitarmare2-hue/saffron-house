@@ -3,6 +3,7 @@ on:
   push:
     branches: [fix/android-update-download]
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -14,7 +15,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        client: [v1.14, current]
+        client: [v1.14, v1.15, current]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -28,9 +29,18 @@ jobs:
           if [[ "$CLIENT" == v1.14 ]]; then
             git show eb435811cef1d99ef5b30cec534cc3027313ff68:android/AndroidRelease.java > android/AndroidRelease.java
             git show eb435811cef1d99ef5b30cec534cc3027313ff68:android/tests/UpdateTest.java > android/tests/UpdateTest.java
+          elif [[ "$CLIENT" == v1.15 ]]; then
+            git show b8b463e72873b811425d0922b45b4403f73ad1a9:android/AndroidRelease.java > android/AndroidRelease.java
+            git show b8b463e72873b811425d0922b45b4403f73ad1a9:android/tests/UpdateTest.java > android/tests/UpdateTest.java
           fi
           javac -encoding UTF-8 -d "$RUNNER_TEMP" android/AndroidRelease.java android/tests/UpdateTest.java
-          files=(static/SaffronHouse-*.apk)
+          # A release tag predates the automatic commit of its verified APK on main.
+          if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+            files=("static/SaffronHouse-${GITHUB_REF_NAME#v}.apk")
+            git show "origin/main:${files[0]}" > "${files[0]}"
+          else
+            files=(static/SaffronHouse-*.apk)
+          fi
           [[ ${#files[@]} == 1 ]]
           apk="${files[0]}"
           label="${apk#static/SaffronHouse-}"
