@@ -53,6 +53,10 @@
       <div><strong>Amount paid</strong><small>{{ payment.method }}{% if payment.split > 1 %} · Share {{ payment.part }} of {{ payment.split }}{% endif %}</small></div>
       <strong>{{ payment.amount|money }}</strong>
     </div>
+    {% if payment.refunded %}
+    <div class="line"><span>Refunded</span><strong>−{{ payment.refunded|money }}</strong></div>
+    <div class="line total"><span>Net paid</span><strong>{{ (payment.amount-payment.refunded)|money }}</strong></div>
+    {% endif %}
   </div>
   <footer class="receipt-footer">
     <p>Thank you for dining with Saffron House.</p>

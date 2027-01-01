@@ -50,6 +50,8 @@ Guests scan a table card or [choose a table](https://saffron-house-ishant.vercel
 | **Floor overview** | Use **Get code** for each phone. Codes expire after five minutes and work once. Hand them only to seated guests because the app does not check GPS. Monitor active tables, respond to service calls, review daily sales and recent ratings, and close a visit for the next party. |
 | **Order desk** | Check dish photos, prices and preparation details, accept or decline orders and mark ready orders as served. |
 | **Kitchen display** | Start and complete tickets for Tandoor, Curry, Drinks and Snacks. An order becomes ready when all its stations finish. |
+| **Cancellations & refunds** | Request cancellation of a whole unserved order or one complete dish line from **Order desk**. Preparation pauses until the owner approves or rejects it. For a confirmed payment, request a partial or full refund from **Payments**. Only the owner can approve, reject or record a return. |
+| **Sales analytics** | Review gross collections, completed refunds, net collections and approved cancellation counts by date. The Excel summary uses the same figures. |
 | **Payments** | Review items, payer details, tips and payment methods. Confirm payment and print an itemised receipt. |
 | **Rewards** | Search by rewards ID or quiz nickname, filter by table and visit, review points and decide pending redemptions. |
 | **[Menu management](https://saffron-house-ishant.vercel.app/ops/menu)** | Add dishes, edit descriptions, sections, allergens, prices and kitchen stations, or mark dishes sold out. Upload JPEG, PNG and WebP photos from a browser or the Android photo picker in v1.13 and later. Delete removes a dish from ordering. Restore it from the Deleted filter, then select Make available. Existing order prices stay unchanged. |
@@ -96,6 +98,8 @@ Guests can play **Menu Match**, **Tic-Tac-Toe**, **Guess the Dish**, **Kitchen E
 [**Download Saffron House 1.14 for Android**](https://github.com/ishantitarmare2-hue/saffron-house/releases/download/v1.14/SaffronHouse-1.14.apk) · [Release notes](https://github.com/ishantitarmare2-hue/saffron-house/releases/tag/v1.14) · Android 6.0 or later · Internet required
 
 Starting with v1.9, the APK opens the Vercel app in Android WebView. The old default server switches automatically. Custom server addresses are preserved. Use **Home** to return to the start page, **Reload** to refresh or **Server** to connect to your own deployment. On iPhone, iPad and desktop, use the [web app](https://saffron-house-ishant.vercel.app/).
+
+**v1.15 web update.** After approval, return funds outside the app and record the transaction or receipt reference once. The app does not move money. Never enter bank details or card numbers. Each refund is limited to the remaining amount of its payment share. Net collections include tips and subtract completed refunds on their recording date in India. Charts and average bill retain the original collections. Reprint the receipt to see the updated net payment.
 
 **Android v1.14.** The hosted app includes individual staff roles, live menu availability, synchronized order tracking, dietary and allergen filters, six table QR links and owner sales analytics. On the default Vercel server, use **Table QR codes → Download PNG** or **Sales analytics → Export Excel** to choose a save location on your phone. Only owners can access sales analytics.
 

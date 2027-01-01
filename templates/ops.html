@@ -3,7 +3,7 @@
 {% block title %}{{ tab|title }} · Saffron House Operations{% endblock %}
 {% block body_class %}ops-page{% endblock %}
 {% block content %}
-{% set section_title = {'analytics':'Sales analytics','accounts':'Staff accounts','menu':'Menu management','customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
+{% set section_title = {'adjustments':'Cancellations & refunds','analytics':'Sales analytics','accounts':'Staff accounts','menu':'Menu management','customers':'Customers','floor':'Floor overview','orders':'Order desk','kitchen':'Kitchen display','tables':'Table QR codes','payments':'Payments','rewards':'Rewards','password':'Change password'}[tab] %}
 <div class="ops-shell">
   <aside class="sidebar">
     <div class="sidebar-brand-card">
@@ -17,7 +17,7 @@
 
     <nav id="staff-nav" aria-label="Staff navigation">
       <p class="sidebar-section-label">Workspace</p>
-      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('analytics','Sales analytics','analytics'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('rewards','Rewards','extras'),('menu','Menu management','menu'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('accounts','Staff accounts','users'),('password','Change password','lock')] if key in g.staff_pages %}
+      {% for key,label,ico in [('floor','Floor overview','ops-floor'),('analytics','Sales analytics','analytics'),('orders','Order desk','ops-orders'),('kitchen','Kitchen display','ops-kitchen'),('payments','Payments','ops-payments'),('adjustments','Cancellations & refunds','ops-payments'),('rewards','Rewards','extras'),('menu','Menu management','menu'),('customers','Customers','users'),('tables','Table QR codes','ops-tables'),('accounts','Staff accounts','users'),('password','Change password','lock')] if key in g.staff_pages %}
       <a href="/ops/{{ key }}" {% if tab==key %}aria-current="page"{% endif %}>
         <span class="sidebar-icon-well">{{ icon(ico, 'icon sidebar-icon') }}</span>
         <span>{{ label }}</span>
@@ -59,7 +59,7 @@
       </div>
       <div class="ops-heading-actions">
         <a class="button primary" href="{{ url_for('customers') }}">{{ icon('menu') }}<span>Customer ordering</span></a>
-        {% if tab not in ('tables','password','customers','menu','accounts','analytics') %}
+        {% if tab not in ('tables','password','customers','menu','accounts','analytics','adjustments') %}
         <span class="live-label" data-sync-label><i aria-hidden="true"></i> Live updates</span>
         {% elif tab == 'analytics' %}
         <form method="post" action="{{ url_for('analytics_export') }}">
@@ -79,6 +79,8 @@
 
     {% if tab == 'analytics' %}
     {% include 'analytics.html' %}
+    {% elif tab == 'adjustments' %}
+    {% include 'adjustments.html' %}
     {% elif tab == 'accounts' %}
     {% include 'accounts.html' %}
     {% elif tab == 'menu' %}
@@ -130,7 +132,7 @@
         </article>
         {% if g.role != 'waiter' %}
         <article class="panel metric-card">
-          <div class="metric-head"><p class="eyebrow">Sales today</p><span class="metric-icon">{{ icon('payments') }}</span></div>
+          <div class="metric-head"><p class="eyebrow">Net collections today</p><span class="metric-icon">{{ icon('payments') }}</span></div>
           <strong>{{ sales|money }}</strong>
         </article>
         {% endif %}
@@ -335,6 +337,10 @@
                         <button class="button primary compact">Confirm paid · {{ payment.amount|money }}</button>
                       </form>
                       {% elif payment.confirmed %}
+                      {% if payment.refunded %}<strong>Refunded {{ payment.refunded|money }}</strong>{% endif %}
+                      {% if payment.amount > payment.refunded %}
+                      <a class="button outline compact" href="/ops/adjustments?payment={{ payment.id }}">Request refund</a>
+                      {% endif %}
                       <a class="button outline compact" href="{{ url_for('receipt', payment_id=payment.id, print=1) }}">{{ icon('print') }}<span>Print receipt</span></a>
                       {% endif %}
                     </div>
@@ -362,7 +368,7 @@
 
     {% elif tab == 'orders' %}
     <div data-live data-order-version="{{ order_version }}" class="orders-grid">
-      {% for status in ('New','Cooking','Ready','Served','Declined') %}
+      {% for status in ('New','Cooking','Ready','Served','Declined','Cancelled') if status!='Cancelled' or orders|selectattr('status','equalto','Cancelled')|list %}
       {% set group = orders|selectattr('status','equalto',status)|list %}
       <section class="order-column order-col-{{ status|lower }}">
         <div class="row column-heading">
@@ -380,15 +386,20 @@
             {% for item in order['items'] %}{{ ordered_item(item, dish_photos, show_unit=true) }}{% endfor %}
           </div>
           <div class="line total"><strong>Total</strong><strong>{{ order.total|money }}</strong></div>
-          {% if status=='New' and order.redeemed and g.role == 'waiter' %}
+          {% if order.pending %}
+          <p class="notice">Paused for owner review · #{{ order.pending }}</p>
+          {% elif status=='New' and order.redeemed and g.role == 'waiter' %}
           <small>Waiting for manager approval</small>
           {% elif status=='New' %}
           <div class="actions">
             {{ staff_action('send',order.id,'Send to kitchen','button primary compact') }}
-            {{ staff_action('decline',order.id,'Decline','button outline compact') }}
+            {% if order.redeemed %}{{ staff_action('decline',order.id,'Decline','button outline compact') }}{% endif %}
           </div>
           {% endif %}
-          {% if status=='Ready' %}
+          {% if not order.pending and status in ('New','Cooking','Ready') %}
+          <a class="button outline compact wide" href="/ops/adjustments?order={{ order.id }}">Request cancellation</a>
+          {% endif %}
+          {% if not order.pending and status=='Ready' %}
           {{ staff_action('serve',order.id,'Mark served','button primary compact wide') }}
           {% endif %}
         </article>
@@ -416,7 +427,9 @@
           <div class="ordered-items-list">
             {% for item in order['items'] if item.station==station %}{{ ordered_item(item, dish_photos, show_total=false) }}{% endfor %}
           </div>
-          {% if ticket.status=='Ready' %}
+          {% if order.pending %}
+          <p class="notice">Pause preparation · cancellation under review</p>
+          {% elif ticket.status=='Ready' %}
           <small>{{ 'Ready to serve' if order.status=='Ready' else 'Waiting for other stations' }}</small>
           {% else %}
           {{ staff_action('ticket',order.id,'Start prep' if ticket.status=='Queued' else 'Mark ready','button primary compact wide',station,ticket.status) }}

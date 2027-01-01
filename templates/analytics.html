@@ -23,6 +23,12 @@
     <article><p>Card discounts</p><strong>{{ report.discounts|money }}</strong>
       <small>On confirmed payments</small></article>
   </section>
+  <section class="panel stack">
+    <p class="eyebrow">After refunds · IST</p>
+    <h2>Net collections · {{ report.net|money }}</h2>
+    <p>{{ report.returned|money }} returned across {{ report.refunds }} completed refunds · {{ report.cancellations }} approved cancellations</p>
+    <small>Refunds are deducted on the day recorded. Charts and average bill show original payments, including tips. Cancellations include single dishes and whole orders.</small>
+  </section>
   <div class="report-grid">
     <section class="panel">
       <p class="eyebrow">Confirmed payments</p>

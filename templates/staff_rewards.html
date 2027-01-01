@@ -52,7 +52,7 @@
     <div class="ledger-order">
       {% if item.photo %}<img src="{{ photo_url(item.photo) }}" alt="" loading="lazy" width="54" height="54">{% endif %}
       <div class="ledger-dish"><strong>{{ item.name }}</strong><small>Order #{{ item.order }} · Table {{ '%02d'|format(item.table) }} · {{ item.time }}</small></div>
-      <span class="ledger-state {{ item.status|lower }}">{{ {'New':'Awaiting staff','Declined':'Refunded','Cooking':'Approved · Preparing'}.get(item.status,item.status) }}</span>
+      <span class="ledger-state {{ item.status|lower }}">{{ {'New':'Awaiting staff','Declined':'Refunded','Cancelled':'Cancelled · Points returned','Cooking':'Approved · Preparing'}.get(item.status,item.status) }}</span>
       <strong>{{ item.cost }} pts</strong>
       {% if item.actionable %}
       <form class="reward-decisions" method="post" aria-label="Reward order {{ item.order }}">

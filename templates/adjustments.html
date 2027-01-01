@@ -1,0 +1,68 @@
+<div class="adjustments stack">
+  {% if order or payment %}
+  <form class="panel stack" method="post" action="{{ url_for('request_adjustment') }}">
+    {{ csrf() }}<input type="hidden" name="key" value="{{ key }}">
+    {% if order %}
+    <input type="hidden" name="revision" value="{{ order.cancelled or '' }}">
+    <input type="hidden" name="order" value="{{ order.id }}">
+    <p class="eyebrow">Table {{ order.table_id }} · Order #{{ order.id }}</p>
+    <h2>Request cancellation</h2>
+    <label>What should be removed?
+      <select name="item">
+        <option value="">Entire remaining order</option>
+        {% for i in lines %}<option value="{{ i.id }}">#{{ i.id }} · {{ i.qty }} × {{ i.dish }} · {{ i.size }} · {{ i.spice }} · {{ (i.unit*i.qty)|money }}{% if i.notes %} · {{ i.notes }}{% endif %}</option>{% endfor %}
+      </select>
+    </label>
+    <small>The whole order pauses during review. Selecting one dish removes all units on that line if approved.</small>
+    {% else %}
+    <input type="hidden" name="payment" value="{{ payment.id }}">
+    <p class="eyebrow">Table {{ payment.table_id }} · Payment #{{ payment.id }} · Share {{ payment.part }} · {{ payment.method }}</p>
+    <h2>Request refund</h2>
+    {% set balance = payment.amount - payment.refunded %}
+    <p>Paid {{ payment.amount|money }} · Returned {{ payment.refunded|money }} · Available {{ balance|money }}</p>
+    <label>Amount in whole rupees<input type="number" min="1" max="{{ balance }}" name="amount" inputmode="numeric" required></label>
+    {% endif %}
+    <label>Reason<input name="reason" minlength="3" maxlength="180" placeholder="Explain what happened" required></label>
+    <div class="actions"><button class="button primary">Send for owner approval</button><a class="button outline" href="/ops/adjustments">Back</a></div>
+  </form>
+  {% endif %}
+  <div class="row"><h2>Requests & history</h2><a href="/ops/adjustments?page={{ page }}" class="button outline compact">Refresh</a></div>
+  <p>Start from <a href="/ops/orders">Order desk</a> before serving or <a href="/ops/payments">Payments</a> after confirmation. Only the owner can decide. This app records refunds and never transfers money.</p>
+  {% for r in rows %}
+  <article class="panel stack">
+    <div class="row">
+      <p class="eyebrow">#{{ r.id }} · Table {{ r.table_id }} · {{ 'Order #' ~ r.order_id if r.order_id else 'Payment #' ~ r.payment_id }}</p>
+      <span class="status {{ 'new' if r.state in ['Pending','Approved'] else 'ready' }}">{{ 'Awaiting return' if r.state=='Approved' else r.state }}</span>
+    </div>
+    <h2>{{ 'Cancellation' if r.order_id else 'Refund' }} · {{ r.amount|money }}</h2>
+    <p>{{ r.label }}</p>
+    <p><strong>Reason</strong> · {{ r.reason }}</p>
+    <small>Requested by {{ 'Owner' if r.requested_by=='owner' else (r.email if g.role=='owner' and r.email else 'Staff') }} · {{ r.created|adjustment_date }} IST</small>
+    {% if r.decided %}<small>Owner decision · {{ r.decided|adjustment_date }} IST{% if r.note %} · {{ r.note }}{% endif %}</small>{% endif %}
+    {% if r.reference %}<small>Returned · {{ r.finished|adjustment_date }} IST · {{ r.reference }}</small>{% endif %}
+    {% if g.role == 'owner' and r.state in ('Pending','Approved') %}
+    <form method="post" action="{{ url_for('decide_adjustment') }}" class="stack">
+      {{ csrf() }}<input type="hidden" name="id" value="{{ r.id }}">
+      {% if r.state=='Pending' %}
+      <button class="button primary" name="action" value="approve">Approve {{ 'cancellation' if r.order_id else 'refund' }} · {{ r.amount|money }}</button>
+      {% else %}
+      <label>Receipt or transaction reference<input name="reference" required minlength="3" maxlength="80" placeholder="Never enter card or bank details"></label>
+      <label><input type="checkbox" required name="returned" value="yes"> I already returned {{ r.amount|money }} to the customer.</label>
+      <button class="button primary" name="action" value="complete">Record completed refund</button>
+      {% endif %}
+    </form>
+    <details><summary>{{ 'Reject request' if r.state=='Pending' else 'Void approval before returning money' }}</summary>
+      <form method="post" action="{{ url_for('decide_adjustment') }}" class="stack">
+        {{ csrf() }}<input type="hidden" name="id" value="{{ r.id }}">
+        <label>Reason for rejection<input name="note" required minlength="3" maxlength="180"></label>
+        <button class="button outline" name="action" value="{{ 'reject' if r.state=='Pending' else 'void' }}">Confirm rejection</button>
+      </form>
+    </details>
+    {% endif %}
+  </article>
+  {% else %}<p class="panel">No requests to show.</p>{% endfor %}
+  <div class="actions">
+    {% if page>1 %}<a class="button outline" href="?page={{ page-1 }}">Previous</a>{% endif %}
+    {% if more %}<a class="button outline" href="?page={{ page+1 }}">Next</a>{% endif %}
+  </div>
+</div>

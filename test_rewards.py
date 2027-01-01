@@ -77,6 +77,20 @@ class TestGameRewards(unittest.TestCase):
         if status == 302:
             self.assertIn('view=orders', r.location)
 
+    def test_cancel_reward_once(self):
+        self.win_all()
+        self.redeem(8)
+        self.staff.post("/ops/adjustments/request", data=dict(
+            csrf=self.staff_csrf, order=1, key=secrets.token_hex(16), reason="No longer needed"))
+        self.action("close",1)
+        self.action("reward-approve",1)
+        self.assertEqual(self.wallet()["balance"],20)
+        for _ in range(2):
+            self.staff.post("/ops/adjustments/decision",data=dict(
+                csrf=self.staff_csrf, id=1, action="approve"))
+        self.assertEqual(self.wallet()["balance"],120)
+        self.assertIn("Points returned",self.staff.get("/ops/rewards").text)
+
     def test_awards(self):
         self.play('pairs',[1,1],status=400)
         self.assertEqual(self.play('echo',[1])['bonus'], 0)

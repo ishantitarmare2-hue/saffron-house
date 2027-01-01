@@ -2,6 +2,7 @@ import os
 import hmac
 import catalog
 import business_report
+import adjustments
 import staff_security
 import secrets
 from hashlib import sha256
@@ -353,7 +354,7 @@ CREATE INDEX IF NOT EXISTS items_by_order ON items(order_id, id);
 CREATE INDEX IF NOT EXISTS calls_by_visit ON calls(visit_id, id);
 CREATE INDEX IF NOT EXISTS payments_by_confirmation ON payments(confirmed);
 CREATE INDEX IF NOT EXISTS visits_by_table ON visits(table_id, id);
-"""
+""" + adjustments.SCHEMA
 
 
 @lru_cache(maxsize=1)
@@ -751,7 +752,7 @@ def create_app(database=None, announce=False):
     def board_version(orders, scope):
         # Items are immutable after submission. Include station progress even when
         # the overall order is still preparing, and never reuse another role's view.
-        states = [(o["id"], o["status"], sorted(
+        states = [(o["id"], o["status"], o["pending"], o["cancelled"], sorted(
             (name, ticket["status"]) for name, ticket in o.get("tickets", {}).items()
         )) for o in orders]
         return sha256(repr((scope, states)).encode()).hexdigest()
@@ -768,16 +769,18 @@ def create_app(database=None, announce=False):
             placeholders = ",".join("?" for _ in ids)
             for order in group.values():
                 order.update(items=[], tickets={}, total=0)
-            for item in all_rows(f"SELECT * FROM items WHERE order_id IN ({placeholders}) ORDER BY order_id,id", ids):
+            for item in all_rows(f"SELECT * FROM {adjustments.ACTIVE} i WHERE order_id IN ({placeholders}) ORDER BY order_id,id", ids):
                 order = group[item["order_id"]]
                 order["items"].append(item)
                 order["total"] += item["unit"] * item["qty"]
             if kitchen:
                 for ticket in all_rows(f"SELECT * FROM tickets WHERE order_id IN ({placeholders})", ids):
-                    group[ticket["order_id"]]["tickets"][ticket["station"]] = ticket
+                    order = group[ticket["order_id"]]
+                    if any(line["station"] == ticket["station"] for line in order["items"]):
+                        order["tickets"][ticket["station"]] = ticket
 
     def orders_for(visit_id, *, details=True):
-        orders = [dict(row) for row in all_rows("""SELECT o.*, COALESCE(om.redeemed,0) AS redeemed
+        orders = [dict(row) for row in all_rows(f"""SELECT o.*, {adjustments.FLAGS}, COALESCE(om.redeemed,0) AS redeemed
             FROM orders o LEFT JOIN order_members om ON om.order_id=o.id
             WHERE o.visit_id=? ORDER BY o.id DESC""", (visit_id,))]
         if details:
@@ -1297,7 +1300,7 @@ def create_app(database=None, announce=False):
             if request.args.get("access") != access or request.args.get("seat") != seating:
                 return {"error": "visit_changed"}, 409
             counters = one("""SELECT COALESCE(SUM(revision), 0) AS v,
-                (SELECT COUNT(*) FROM orders WHERE visit_id=? AND status NOT IN ('Served','Declined')) AS active
+                (SELECT COUNT(*) FROM orders WHERE visit_id=? AND status NOT IN ('Served','Declined','Cancelled')) AS active
                 FROM menu_changes""", (state["visit_id"],))
             badge = {"X-Active-Orders": str(counters["active"])}
             version = counters["v"]
@@ -1318,17 +1321,17 @@ def create_app(database=None, announce=False):
                     return Response(status=204)
                 attach_details(orders)
         else:
-            orders = all_rows("SELECT status FROM orders WHERE visit_id=? AND status NOT IN ('Served','Declined')",
+            orders = all_rows("SELECT status FROM orders WHERE visit_id=? AND status NOT IN ('Served','Declined','Cancelled')",
                               (visit["id"],)) if visit else []
-        bill = [item for order in reversed(orders) if order["status"] != "Declined"
+        bill = [item for order in reversed(orders) if order["status"] not in ("Declined", "Cancelled")
                 for item in order["items"]] if tab == "bill" else []
         calls = all_rows("SELECT * FROM calls WHERE visit_id=? ORDER BY id DESC", (visit["id"],)) if visit else []
-        payments = all_rows("SELECT * FROM payments WHERE visit_id=? ORDER BY part", (visit["id"],)) if tab == "bill" else []
+        payments = all_rows(f"SELECT p.*, {adjustments.RETURNED} FROM payments p WHERE visit_id=? ORDER BY part", (visit["id"],)) if tab == "bill" else []
         review = one("""SELECT stars,note FROM guest_records
                         WHERE visit_id=? AND member_id=? AND stars IS NOT NULL""",
                      (visit["id"], member_id())) if tab == "bill" else None
         total = sum(item["unit"] * item["qty"] for item in bill)
-        can_pay = bool(bill) and all(order["status"] in ("Served", "Declined") for order in orders)
+        can_pay = bool(bill) and all(order["status"] in ("Served", "Declined", "Cancelled") for order in orders)
         tip = one("SELECT percent FROM tips WHERE visit_id=?", (visit["id"],)) if tab == "bill" else None
         tip = tip["percent"] if tip else 0
         member = member_id()
@@ -1445,7 +1448,7 @@ def create_app(database=None, announce=False):
             elif action == "pay":
                 orders = orders_for(visit_id)
                 total = sum(order["total"] for order in orders if order["status"] == "Served")
-                if not any(order["status"] == "Served" for order in orders) or any(order["status"] not in ("Served", "Declined") for order in orders):
+                if not any(order["status"] == "Served" for order in orders) or any(order["status"] not in ("Served", "Declined", "Cancelled") for order in orders):
                     abort(409, "Payment opens once all orders have been served.")
                 if not total:
                     abort(409, "No payment is needed for complimentary items.")
@@ -1637,6 +1640,7 @@ def create_app(database=None, announce=False):
                 SELECT visit_id,member_id,0,0,NULL,NULL,NULL,NULL,0 FROM quiz_answers WHERE round=0
             )
             SELECT a.*, m.balance, v.table_id, v.closed, q.nickname,
+                (SELECT MAX(id) FROM adjustments adj WHERE adj.order_id=a.order_id AND adj.state='Pending') AS pending,
                 CASE WHEN a.redeemed>0 THEN
                     (SELECT i.dish FROM items i WHERE i.order_id=a.order_id ORDER BY i.id LIMIT 1)
                 END AS dish
@@ -1667,10 +1671,10 @@ def create_app(database=None, announce=False):
                 status = row["status"]
                 if status == "Served":
                     guest["spent"] += row["redeemed"]
-                elif status != "Declined":
+                elif status not in ("Declined", "Cancelled"):
                     guest["pending"] += row["redeemed"]
                 guest["redemptions"].append(dict(order=row["order_id"], table=row["table_id"],
-                    actionable=status == "New" and row["closed"] is None,
+                    actionable=status == "New" and row["closed"] is None and not row["pending"],
                     time=datetime.fromtimestamp(row["created"]).strftime("%d %b %Y · %H:%M"),
                     cost=row["redeemed"], status=status, photo=photos.get(row["dish"]),
                     name=row["dish"].removesuffix(" (reward)")))
@@ -1830,11 +1834,13 @@ def create_app(database=None, announce=False):
             output.close()
             raise
 
+    adjustments.install(app, one, all_rows, write)
+
     @app.get("/ops/payments")
     def payment_desk():
         page = max(1, min(request.args.get("page", 1, type=int), 1000000))
         size = 30
-        payments = all_rows("""SELECT p.*, v.table_id, v.split, v.closed FROM payments p
+        payments = all_rows(f"""SELECT p.*, {adjustments.RETURNED}, v.table_id, v.split, v.closed FROM payments p
             JOIN visits v ON v.id=p.visit_id WHERE (?=1 OR v.closed IS NULL)
             ORDER BY (p.confirmed IS NULL AND v.closed IS NULL) DESC, p.id DESC
             LIMIT ? OFFSET ?""", (int(g.role != "waiter"), size + 1, (page - 1) * size))
@@ -1844,7 +1850,7 @@ def create_app(database=None, announce=False):
         visits = tuple({row["visit_id"] for row in payments})
         if visits:
             placeholders = ",".join("?" for _ in visits)
-            for item in all_rows(f"""SELECT o.visit_id, i.* FROM items i JOIN orders o ON o.id=i.order_id
+            for item in all_rows(f"""SELECT o.visit_id, i.* FROM {adjustments.ACTIVE} i JOIN orders o ON o.id=i.order_id
                 WHERE o.status='Served' AND o.visit_id IN ({placeholders})
                 ORDER BY o.id,i.id""", visits):
                 bill_items.setdefault(item["visit_id"], []).append(item)
@@ -1853,13 +1859,13 @@ def create_app(database=None, announce=False):
 
     @app.get("/ops/payments/<int:payment_id>/receipt")
     def receipt(payment_id):
-        payment = one("""SELECT p.*, v.table_id, v.split, COALESCE(t.percent, 0) AS tip_percent
+        payment = one(f"""SELECT p.*, {adjustments.RETURNED}, v.table_id, v.split, COALESCE(t.percent, 0) AS tip_percent
             FROM payments p JOIN visits v ON v.id=p.visit_id
             LEFT JOIN tips t ON t.visit_id=v.id
             WHERE p.id=? AND p.confirmed IS NOT NULL AND (?=1 OR v.closed IS NULL)""", (payment_id, int(g.role != "waiter")))
         if payment is None:
             abort(404)
-        items = all_rows("""SELECT i.* FROM items i JOIN orders o ON o.id=i.order_id
+        items = all_rows(f"""SELECT i.* FROM {adjustments.ACTIVE} i JOIN orders o ON o.id=i.order_id
             WHERE o.visit_id=? AND o.status='Served' ORDER BY o.id,i.id""", (payment["visit_id"],))
         subtotal = sum(item["qty"] * item["unit"] for item in items)
         tip = (subtotal * payment["tip_percent"] + 50) // 100
@@ -1874,7 +1880,7 @@ def create_app(database=None, announce=False):
         tab = request.path.rsplit("/", 1)[-1]
         if tab in ("orders", "kitchen"):
             active = " AND o.status IN ('Cooking','Ready')" if tab == "kitchen" else ""
-            orders = [dict(row) for row in all_rows("""SELECT o.*, v.table_id, COALESCE(om.redeemed,0) AS redeemed FROM orders o
+            orders = [dict(row) for row in all_rows(f"""SELECT o.*, {adjustments.FLAGS}, v.table_id, COALESCE(om.redeemed,0) AS redeemed FROM orders o
                 LEFT JOIN order_members om ON om.order_id=o.id JOIN visits v ON v.id=o.visit_id WHERE v.closed IS NULL""" + active + " ORDER BY o.id DESC")]
             if tab == "kitchen":
                 attach_details(orders, kitchen=True)
@@ -1885,7 +1891,7 @@ def create_app(database=None, announce=False):
                 attach_details(orders)
             return render_template("ops.html", tab=tab, orders=orders, order_version=version, dish_photos=current_menu().photos)
         stamp = int(time())
-        start = int(datetime.now().replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
+        start = int(datetime.now(india).replace(hour=0, minute=0, second=0, microsecond=0).timestamp())
         tables = all_rows("""SELECT t.*,v.id AS visit_id,v.split,
             (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status='New') AS new_orders,
             (SELECT COUNT(*) FROM orders o WHERE o.visit_id=v.id AND o.status='Cooking') AS in_kitchen,
@@ -1904,8 +1910,10 @@ def create_app(database=None, announce=False):
             SELECT visit_id,stars,note,reviewed FROM guest_records WHERE reviewed IS NOT NULL
             ) r JOIN visits v ON v.id=r.visit_id
             ORDER BY r.created DESC LIMIT 12""")
-        sales = one("SELECT COALESCE(SUM(amount),0) AS amount FROM payments WHERE confirmed>=?", (start,))["amount"]
-        count = one("SELECT COUNT(*) AS count FROM orders WHERE created>=? AND status!='Declined'", (start,))["count"]
+        sales = one("""SELECT COALESCE(SUM(amount),0) -
+            (SELECT COALESCE(SUM(amount),0) FROM adjustments WHERE state='Refunded' AND finished>=?) AS amount
+            FROM payments WHERE confirmed>=?""", (start,start))["amount"]
+        count = one("SELECT COUNT(*) AS count FROM orders WHERE created>=? AND status NOT IN ('Declined','Cancelled')", (start,))["count"]
         origin = guest_origin() if tab == "tables" else ""
         links = {row["id"]: menu_link(origin or "", row["id"]) for row in tables}
         access = {}
@@ -1936,6 +1944,11 @@ def create_app(database=None, announce=False):
                     abort(404)
                 if g.role == "waiter" and order["redeemed"] and action in ("send", "decline"):
                     return render_template("access_message.html", back=g.landing), 403
+                if action == "decline" and not order["redeemed"] and g.role != "owner":
+                    abort(403)
+                if one("SELECT 1 FROM adjustments WHERE order_id=? AND state='Pending'", (identifier,)):
+                    flash("Order paused for owner review.")
+                    return redirect(destination if reward_action else "/ops/" + tab)
                 status = order["status"]
                 if reward_action and (order["closed"] is not None or status != "New"):
                     flash(f"Reward #{identifier} is no longer awaiting approval. No changes made.")
@@ -1944,8 +1957,8 @@ def create_app(database=None, announce=False):
                     abort(404)
                 if action == "send" and status == "New":
                     conn.execute("UPDATE orders SET status='Cooking',sent=? WHERE id=?", (stamp, identifier))
-                    conn.execute("""INSERT INTO tickets
-                        SELECT DISTINCT order_id,station,'Queued',? FROM items WHERE order_id=?""", (stamp, identifier))
+                    conn.execute(f"""INSERT INTO tickets
+                        SELECT DISTINCT order_id,station,'Queued',? FROM {adjustments.ACTIVE} i WHERE order_id=?""", (stamp, identifier))
                 elif action == "decline" and status == "New":
                     conn.execute("UPDATE orders SET status='Declined' WHERE id=?", (identifier,))
                     if order["redeemed"]:
@@ -1954,7 +1967,7 @@ def create_app(database=None, announce=False):
                     conn.execute("UPDATE orders SET status='Served' WHERE id=?", (identifier,))
                     member = one("SELECT member_id FROM order_members WHERE order_id=?", (identifier,))
                     if member:
-                        points = one("SELECT SUM(unit*qty) AS total FROM items WHERE order_id=?", (identifier,))["total"] // 10
+                        points = one(f"SELECT SUM(unit*qty) AS total FROM {adjustments.ACTIVE} i WHERE order_id=?", (identifier,))["total"] // 10
                         conn.execute("UPDATE order_members SET awarded=? WHERE order_id=?", (points, identifier))
                         conn.execute("UPDATE members SET balance=balance+? WHERE id=?", (points, member["member_id"]))
                 elif action == "ticket" and status == "Cooking":
@@ -2000,13 +2013,19 @@ def create_app(database=None, announce=False):
                 conn.execute("DELETE FROM table_codes WHERE visit_id=?", (identifier,))
                 flash("Ordering access removed. The bill and orders are unchanged.")
             elif action == "close":
+                if one("""SELECT 1 FROM orders o LEFT JOIN order_members m ON m.order_id=o.id
+                        WHERE o.visit_id=? AND o.status IN ('New','Cooking','Ready')
+                        AND (COALESCE(m.redeemed,0)=0 OR EXISTS (
+                            SELECT 1 FROM adjustments a WHERE a.order_id=o.id AND a.state='Pending'))""", (identifier,)):
+                    flash("Serve or cancel open orders before closing this table.")
+                    return redirect("/ops/floor")
                 closed = conn.execute("UPDATE visits SET closed=? WHERE id=? AND closed IS NULL", (stamp, identifier))
                 if closed.rowcount:
                     conn.execute("DELETE FROM table_devices WHERE visit_id=?", (identifier,))
                     conn.execute("DELETE FROM table_codes WHERE visit_id=?", (identifier,))
                     pending = all_rows("""SELECT om.member_id, om.redeemed, o.id FROM order_members om
                         JOIN orders o ON o.id=om.order_id WHERE o.visit_id=? AND om.redeemed>0
-                        AND o.status NOT IN ('Served','Declined')""", (identifier,))
+                        AND o.status NOT IN ('Served','Declined','Cancelled')""", (identifier,))
                     for item in pending:
                         conn.execute("UPDATE members SET balance=balance+? WHERE id=?", (item["redeemed"], item["member_id"]))
                         conn.execute("UPDATE orders SET status='Declined' WHERE id=?", (item["id"],))

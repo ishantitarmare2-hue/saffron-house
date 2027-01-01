@@ -13,7 +13,7 @@
 {% endmacro %}
 {% block content %}
 {% set visit_key = visit.id if visit else seating %}
-{% set active_orders = orders|rejectattr('status', 'in', ['Served', 'Declined'])|list|length %}
+{% set active_orders = orders|rejectattr('status', 'in', ['Served', 'Declined', 'Cancelled'])|list|length %}
 {% set active_calls = calls|rejectattr('arrived')|list|length %}
 <header class="guest-header">
   <div class="guest-width topbar">
@@ -275,7 +275,9 @@
         <span class="status {{ order.status|lower }}">{{ order.status|order_stage }}</span>
       </div>
 
-      {% if order.status != 'Declined' %}
+      {% if order.pending %}<p class="notice">Cancellation under review. Your order is paused.</p>
+      {% elif order.cancelled %}<p class="status-note">Cancellation confirmed. Your bill has been updated.{% if order.redeemed %} Reward points returned.{% endif %}</p>{% endif %}
+      {% if order.status not in ('Declined','Cancelled') and not order.pending %}
       <ol class="order-stepper" aria-label="Order progress">
         {% set step_idx = {'New': 1, 'Cooking': 2, 'Ready': 3, 'Served': 4}.get(order.status, 1) %}
         {% for label in ('Received','Preparing','Ready','Served') %}
@@ -284,11 +286,13 @@
       </ol>
       {% endif %}
 
+      {% if not order.pending %}
       {% if order.status == 'New' %}<p class="status-note">We received your order. Staff will send it to the kitchen shortly.</p>{% endif %}
       {% if order.status == 'Cooking' %}<div class="timer"><strong data-countdown="{{ order.sent + eta }}">—</strong><span>Estimated time</span></div>{% endif %}
       {% if order.status == 'Ready' %}<p class="status-note ready-note">{{ icon('check') }} Your order is ready for your server.</p>{% endif %}
       {% if order.status == 'Served' %}<p class="status-note">{{ icon('check') }} Served at your table.</p>{% endif %}
       {% if order.status == 'Declined' %}<p class="status-note declined-note">{{ icon('alert') }} {% if order.redeemed %}Reward declined. {{ order.redeemed }} points returned to the customer who redeemed it.{% else %}Staff declined this order. Please speak with your server.{% endif %}</p>{% endif %}
+      {% endif %}
 
       <div class="ordered-items-list">
         {% for item in order['items'] %}
@@ -377,7 +381,12 @@
         <div class="line" data-tip-row {% if not tip %}hidden{% endif %}><span>Tip (<span data-tip-percent>{{ tip }}</span>%)</span><strong data-tip-value>{{ tip_amount|money }}</strong></div>
         {% set saved = payments|sum(attribute="discount") %}
         <div class="line" data-saved="{{ saved }}" {% if not saved %}hidden{% endif %}><span>Card savings</span><strong data-saved-value>−{{ saved|money }}</strong></div>
-        <div class="line total"><strong>Total payable</strong><strong data-bill-total>{{ (total + tip_amount - saved)|money }}</strong></div>
+        <div class="line total"><strong>{{ 'Original total' if payments|sum(attribute='refunded') else 'Total payable' }}</strong><strong data-bill-total>{{ (total + tip_amount - saved)|money }}</strong></div>
+        {% set returned = payments|sum(attribute='refunded') %}
+        {% if returned %}
+        <div class="line"><span>Refunds completed</span><strong>−{{ returned|money }}</strong></div>
+        <div class="line total"><strong>Net bill</strong><strong>{{ (total + tip_amount - saved - returned)|money }}</strong></div>
+        {% endif %}
       </div>
       {% endif %}
     </section>
@@ -392,7 +401,7 @@
         {% for payment in payments %}
         <div class="line">
           <span>Share {{ payment.part }} · {{ payment.method }}{% if payment.discount %} · Saved {{ payment.discount|money }}{% endif %}</span>
-          <span class="status {{ 'ready' if payment.confirmed else 'new' }}">{{ payment.amount|money }} · {{ 'Paid' if payment.confirmed else 'Awaiting staff' }}</span>
+          <span class="status {{ 'ready' if payment.confirmed else 'new' }}">{{ payment.amount|money }} · {{ 'Paid' if payment.confirmed else 'Awaiting staff' }}{% if payment.refunded %} · Refunded {{ payment.refunded|money }} · Net {{ (payment.amount-payment.refunded)|money }}{% endif %}</span>
         </div>
         {% endfor %}
       </div>

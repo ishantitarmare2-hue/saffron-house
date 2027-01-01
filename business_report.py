@@ -1,19 +1,21 @@
 """Read-only operations reports. All monetary values are whole rupees."""
 from collections import Counter
+
+from adjustments import ACTIVE
 from datetime import datetime, timedelta, timezone
 
 INDIA = timezone(timedelta(hours=5, minutes=30))
 DAY = 86400
-STAGES = ("Received", "Preparing", "Ready", "Served", "Declined", "Closed unserved")
+STAGES = ("Received", "Preparing", "Ready", "Served", "Declined", "Cancelled", "Closed unserved")
 
 
 def report(read, bounds):
     # Use one database statement so a new payment or ticket cannot move
     # between sections while the manager is reading this snapshot.
     start, stop = bounds or (0, 253402300800)
-    rows = read("""
+    rows = read(f"""
         WITH selected_orders AS (
-            SELECT o.id, CASE WHEN v.closed IS NOT NULL AND o.status NOT IN ('Declined','Served')
+            SELECT o.id, CASE WHEN v.closed IS NOT NULL AND o.status NOT IN ('Declined','Served','Cancelled')
                               THEN 'Closed unserved'
                           WHEN o.status='New' THEN 'Received'
                           WHEN o.status='Cooking' THEN 'Preparing'
@@ -21,7 +23,7 @@ def report(read, bounds):
             FROM orders o JOIN visits v ON v.id=o.visit_id WHERE o.created >= ? AND o.created < ?
         ), best AS (
             SELECT i.dish, SUM(i.qty) AS quantity, SUM(i.qty*i.unit) AS value
-            FROM items i JOIN selected_orders s ON s.id=i.order_id
+            FROM {ACTIVE} i JOIN selected_orders s ON s.id=i.order_id
             WHERE s.stage='Served' AND i.unit>0
             GROUP BY i.dish ORDER BY quantity DESC, value DESC, i.dish LIMIT 5
         ), bills AS (
@@ -46,13 +48,17 @@ def report(read, bounds):
         SELECT 'bills','',0,COUNT(*),COALESCE(SUM(paid),0),0 FROM bills
         UNION ALL
         SELECT 'rating','',0,COUNT(stars),COALESCE(SUM(stars),0),0 FROM scores
+        UNION ALL
+        SELECT 'adjustment',state,0,COUNT(*),SUM(amount),0 FROM adjustments
+        WHERE state IN ('Refunded','Cancelled') AND finished >= ? AND finished < ? GROUP BY state
     """,
-        (start, stop) * 5)
+        (start, stop) * 6)
 
     hours, methods, orders = Counter(), Counter(), Counter()
     dishes = []
     hourly_methods = Counter()
     method_counts = Counter()
+    refunds = returned = cancellations = 0
     bills = paid = 0
     payments = discounts = reviews = 0
     rating = None
@@ -66,6 +72,11 @@ def report(read, bounds):
             hourly_methods[int(row["bucket"]), label] += amount
             payments += n
             discounts += int(row["savings"])
+        elif kind == "adjustment":
+            if label == "Refunded":
+                refunds, returned = n, amount
+            else:
+                cancellations = n
         elif kind == "bills":
             bills, paid = n, amount
         elif kind == "order":
@@ -102,6 +113,7 @@ def report(read, bounds):
             series.append(dict(label=label, amount=values[i],
                                methods={key: breakdown[i, key] for key in methods}))
     return dict(bills=bills, average=paid / bills if bills else None, method_counts=method_counts,
+                refunds=refunds, returned=returned, net=collected-returned, cancellations=cancellations,
                 collected=collected, payments=payments, discounts=discounts,
                 methods=methods.most_common(), reviews=reviews, rating=rating,
                 dishes=sorted(dishes, key=lambda d: (-d["qty"], -d["value"], d["name"])),
@@ -154,7 +166,11 @@ def workbook(data, dates):
             ("Paid bills", data["bills"], "number", "All shares confirmed, by final payment date"),
             ("Average bill", data["average"], "decimal", "One bill per fully paid visit"),
             ("Food rating", data["rating"], "rating", "Out of five, by review date"),
-            ("Reviews", data["reviews"], "number", "Ratings only")]
+            ("Reviews", data["reviews"], "number", "Ratings only"),
+            ("Refunds completed", data["refunds"], "number", "By date money was returned"),
+            ("Refunded", data["returned"], "money", "Completed returns only"),
+            ("Net collections", data["net"], "money", "Confirmed payments less completed refunds"),
+            ("Cancellations", data["cancellations"], "number", "Approved requests, including individual lines")]
         table("Summary", ["Metric", "Value", "Basis"], [26, 20, 58],
               [[(name, "text"), (value, style), (basis, "text")] for name, value, style, basis in summary])
         methods = [m for m, amount in data["methods"]]

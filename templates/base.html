@@ -8,6 +8,10 @@
   <title>{% block title %}Saffron House{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static',filename='style.css', v='tableqr5') }}">
   <script defer src="{{ url_for('static',filename='app.js',v='tableqr5') }}"></script>
+  {% if tab == 'adjustments' %}
+  <link rel="stylesheet" href="{{ url_for('static',filename='adjustments.css') }}">
+  <script defer src="{{ url_for('static',filename='adjustments.js') }}"></script>
+  {% endif %}
   {% if tab == 'analytics' %}
   <link rel="stylesheet" href="{{ url_for('static',filename='analytics.css', v=1) }}">
   <script defer src="{{ url_for('static',filename='customer-dates.js', v=1) }}"></script>
