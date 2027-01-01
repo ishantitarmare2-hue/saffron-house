@@ -33,18 +33,27 @@ final class AndroidRelease {
         url = "https://github.com/" + REPO + "/releases/download/" + tag + "/SaffronHouse-" + version + ".apk";
     }
 
+    private static final String STATIC = "https://raw.githubusercontent.com/" + REPO + "/main/static/";
+
+    interface Transfer {
+        int fetch(String address, OutputStream out, int limit) throws IOException;
+    }
+
     static int fetch(String address, OutputStream out, int limit) throws IOException {
         URL url = new URL(address);
         for (int hops = 0; hops < 5; hops++) {
             String host = url.getHost();
             if (!"https".equals(url.getProtocol()) || url.getUserInfo() != null || url.getPort() != -1
                     || !(host.equals("api.github.com") || host.equals("github.com")
-                    || host.equals("release-assets.githubusercontent.com") || host.equals("objects.githubusercontent.com")))
+                    || host.equals("release-assets.githubusercontent.com") || host.equals("objects.githubusercontent.com")
+                    || (host.equals("raw.githubusercontent.com") && url.toString().equals(address)
+                        && address.startsWith(STATIC) && address.substring(STATIC.length())
+                            .matches("SaffronHouse-[0-9]+[.][0-9]+([.][0-9]+)?[.]apk"))))
                 throw new IOException("Unexpected download host");
             HttpsURLConnection conn = (HttpsURLConnection) url.openConnection();
             try {
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(20000);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(30000);
                 conn.setInstanceFollowRedirects(false);
                 conn.setUseCaches(false);
                 conn.setRequestProperty("User-Agent", "SaffronHouse-Android");
@@ -72,9 +81,31 @@ final class AndroidRelease {
     }
 
     void download(File file) throws Exception {
+        download(file, AndroidRelease::fetch);
+    }
+
+    void download(File file, Transfer transfer) throws Exception {
+        // GitHub's release CDN and raw file service have different network paths.
+        // The mirror may still be syncing immediately after a release.
+        String mirror = STATIC + "SaffronHouse-" + version + ".apk";
+        String[] sources = {url, mirror, url};
+        for (int i = 0; i < sources.length; i++) {
+            try {
+                downloadOnce(file, sources[i], transfer);
+                return;
+            } catch (javax.net.ssl.SSLException e) {
+                throw e;
+            } catch (IOException e) {
+                if (i == sources.length - 1 || Thread.currentThread().isInterrupted()) throw e;
+            }
+        }
+    }
+
+    private void downloadOnce(File file, String address, Transfer transfer) throws Exception {
+        // Each attempt starts with a fresh digest and truncates any partial download.
         MessageDigest sha = MessageDigest.getInstance("SHA-256");
         try (OutputStream out = new java.security.DigestOutputStream(new FileOutputStream(file), sha)) {
-            if (fetch(url, out, size) != size) throw new IOException("Incomplete download");
+            if (transfer.fetch(address, out, size) != size) throw new IOException("Incomplete download");
         }
         StringBuilder actual = new StringBuilder();
         for (byte b : sha.digest()) actual.append(String.format(Locale.ROOT, "%02x", b & 255));

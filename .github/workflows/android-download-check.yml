@@ -1,0 +1,39 @@
+name: Verify Android in-app downloads
+on:
+  push:
+    branches: [fix/android-update-download]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  download:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        client: [v1.14, current]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify live release download and reject incorrect hash
+        env:
+          CLIENT: ${{ matrix.client }}
+        run: |
+          set -euo pipefail
+          if [[ "$CLIENT" == v1.14 ]]; then
+            git show eb435811cef1d99ef5b30cec534cc3027313ff68:android/AndroidRelease.java > android/AndroidRelease.java
+            git show eb435811cef1d99ef5b30cec534cc3027313ff68:android/tests/UpdateTest.java > android/tests/UpdateTest.java
+          fi
+          javac -encoding UTF-8 -d "$RUNNER_TEMP" android/AndroidRelease.java android/tests/UpdateTest.java
+          files=(static/SaffronHouse-*.apk)
+          [[ ${#files[@]} == 1 ]]
+          apk="${files[0]}"
+          label="${apk#static/SaffronHouse-}"
+          tag="v${label%.apk}"
+          echo "Checking $CLIENT against $tag"
+          java -cp "$RUNNER_TEMP" com.saffronhouse.dining.UpdateTest "$tag" "sha256:$(sha256sum "$apk" | cut -d' ' -f1)" "$(stat -c %s "$apk")"
